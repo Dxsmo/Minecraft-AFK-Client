@@ -20,6 +20,7 @@ import { getAccountItem } from "./assets/accountItems.js";
 import notesRoutes from "./notes/routes.js";
 import { isTrustedOrigin, isWebsiteSocketPath } from "./security/origins.js";
 import profileRoutes from "./profile/routes.js";
+import nikotinsuchtRoutes from "./nikotinsucht/routes.js";
 
 export async function buildApp() {
   const app = Fastify({
@@ -98,6 +99,7 @@ export async function buildApp() {
   await app.register(auditLogRoutes);
   await app.register(securityRoutes);
   await app.register(registerWebsocketRoutes);
+  await app.register(nikotinsuchtRoutes);
 
   app.get("/api/health", async () => ({ status: "ok" }));
 
