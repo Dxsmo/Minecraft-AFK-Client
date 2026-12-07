@@ -1,8 +1,36 @@
 import type { Bot } from "mineflayer";
+import { Vec3 } from "vec3";
 import type { Window } from "prismarine-windows";
 import { simplify } from "prismarine-nbt";
 import type { BehaviorConfig, GameGateway, GameInventory, GameSlot } from "../minecraft/behaviors.js";
 import { tooltipText } from "../minecraft/sellMultipliers.js";
+
+/** Modern menu titles, names and lore use NBT text components; older
+ * versions send plain strings or JSON components. Decode before matching. */
+function text(value: unknown): string {
+  if (value && typeof value === "object" && "type" in value && "value" in value) {
+    try { return tooltipText(simplify(value as Parameters<typeof simplify>[0])); } catch { /* Plain component below. */ }
+  }
+  return tooltipText(value);
+}
+
+/** Face vectors by protocol face id: bottom, top, north, south, west, east. */
+const FACES = [new Vec3(0, -1, 0), new Vec3(0, 1, 0), new Vec3(0, 0, -1), new Vec3(0, 0, 1), new Vec3(-1, 0, 0), new Vec3(1, 0, 0)];
+/** minecraft-data entity categories that a left click should hit. */
+const ATTACKABLE = new Set(["hostile", "mob", "animal", "passive", "ambient", "water_creature"]);
+const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
+
+/** Distance along the ray to an axis-aligned box, or null when missed. */
+function rayBox(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3): number | null {
+  let near = 0, far = Infinity;
+  for (const axis of ["x", "y", "z"] as const) {
+    if (Math.abs(dir[axis]) < 1e-9) { if (origin[axis] < min[axis] || origin[axis] > max[axis]) return null; continue; }
+    const a = (min[axis] - origin[axis]) / dir[axis], b = (max[axis] - origin[axis]) / dir[axis];
+    near = Math.max(near, Math.min(a, b)); far = Math.min(far, Math.max(a, b));
+    if (near > far) return null;
+  }
+  return near;
+}
 
 /** Window numbers are reused by servers. Pair them with the actual window
  * instance so a delayed task can never click a replacement menu. */
@@ -28,20 +56,12 @@ export class MineflayerGateway implements GameGateway {
     const slots: GameSlot[] = [];
     window.slots.forEach((item, slot) => {
       if (!item || item.count <= 0) return;
-      // Prismarine's getters handle both legacy NBT and modern components.
-      // NBT text components still need simplifying before tooltip parsing.
-      const text = (value: unknown): string => {
-        if (value && typeof value === "object" && "type" in value && "value" in value) {
-          try { return tooltipText(simplify(value as Parameters<typeof simplify>[0])); } catch { /* Plain component below. */ }
-        }
-        return tooltipText(value);
-      };
       const lore = item.customLore;
       slots.push({ slot, itemId: `minecraft:${item.name}`, count: item.count,
         displayName: text(item.customName) || item.displayName,
         tooltipLines: (Array.isArray(lore) ? lore : lore ? [lore] : []).map(text) });
     });
-    return { menuId: this.identity(window), title: tooltipText(window.title),
+    return { menuId: this.identity(window), title: text(window.title),
       containerSlots: container ? Array.from({ length: window.inventoryStart }, (_, i) => i) : [],
       playerSlots: Array.from({ length: window.inventoryEnd - window.inventoryStart }, (_, i) => window.inventoryStart + i), slots };
   }
@@ -56,6 +76,18 @@ export class MineflayerGateway implements GameGateway {
     const window = this.menu(id);
     if (!Number.isInteger(slot) || slot < 0 || slot >= window.slots.length) throw new Error("Ungültiger Inventarplatz");
     await this.bot.clickWindow(slot, action === "drop" ? 1 : 0, action === "transfer" ? 1 : action === "drop" ? 4 : 0);
+  }
+
+  async transferAll(id: string): Promise<void> {
+    const window = this.menu(id);
+    const slots = Array.from({ length: window.inventoryEnd - window.inventoryStart }, (_, i) => window.inventoryStart + i)
+      .filter(slot => (window.slots[slot]?.count ?? 0) > 0);
+    // Dispatch the whole inventory before awaiting acknowledgments. Waiting
+    // per stack adds a scheduler tick and a round trip to every sale. Keep
+    // Mineflayer's normal packet/state handling, including legacy transactions.
+    const results = await Promise.allSettled(slots.map(slot => this.click(id, slot, "transfer")));
+    const failed = results.find(result => result.status === "rejected");
+    if (failed?.status === "rejected") throw failed.reason;
   }
 
   async close(id: string): Promise<void> { this.bot.closeWindow(this.menu(id)); }
@@ -82,14 +114,15 @@ export class MineflayerGateway implements GameGateway {
     }
   }
 
-  async openSpawner(crouch: boolean): Promise<boolean> {
+  async openSpawner(releaseSneak: boolean): Promise<boolean> {
     const block = this.bot.findBlock({ matching: b => /^(?:mob_)?spawner$/.test(b.name), maxDistance: 4 });
     if (!block) return false;
-    // Sneaking consumes the interaction on many spawner plugins. Restore it
-    // after dispatch even when the interaction fails.
-    if (crouch) this.bot.setControlState("sneak", false);
+    // Held sneak stays on by default. Only when a sneaking click was ignored
+    // is it lifted for this single click and reasserted right after it.
+    const release = releaseSneak && !!this.cfg.crouch_enabled;
+    if (release) this.bot.setControlState("sneak", false);
     try { await this.bot.lookAt(block.position.offset(0.5, 0.5, 0.5), true); await this.bot.activateBlock(block); }
-    finally { if (crouch) await this.sneak(); }
+    finally { if (release) await this.sneak(); }
     return true;
   }
 
@@ -101,20 +134,42 @@ export class MineflayerGateway implements GameGateway {
     this.nextButton = now + 250;
     this.buttonBusy = true;
     try {
+      // The ray result carries the looked-at face and hit point. Using them
+      // (instead of Mineflayer's default top face) is what makes placing and
+      // breaking work on the block the bot is actually looking at.
+      const block = this.bot.blockAtCursor(4.5) as (ReturnType<Bot["blockAt"]> & { face?: number; intersect?: Vec3 }) | null;
+      const face = block ? FACES[block.face ?? 1] ?? FACES[1] : null;
       if (this.cfg.auto_button === "right") {
-        const block = this.bot.blockAtCursor(4.5);
-        if (block) await this.bot.activateBlock(block);
-        else if (!this.bot.usingHeldItem) this.bot.activateItem();
+        if (block && face) {
+          const hit = block.intersect ? block.intersect.minus(block.position) : new Vec3(0.5, 0.5, 0.5);
+          const cursor = new Vec3(clamp01(hit.x), clamp01(hit.y), clamp01(hit.z));
+          await this.bot.activateBlock(block, face, cursor);
+        } else if (!this.bot.usingHeldItem) this.bot.activateItem();
       } else {
-        const entity = this.bot.entityAtCursor(3);
+        const entity = this.attackTarget(block);
         if (entity) { this.bot.attack(entity); this.nextButton = now + 625; }
-        else {
-          const block = this.bot.blockAtCursor(4.5);
-          if (block && this.bot.canDigBlock(block)) await this.bot.dig(block, false);
-          else this.bot.swingArm("right");
-        }
+        else if (block && face && this.bot.canDigBlock(block)) await this.bot.dig(block, false, face);
+        else this.bot.swingArm("right");
       }
     } finally { this.buttonBusy = false; }
+  }
+
+  /** Only living mobs. Mineflayer's own entityAtCursor also returns dropped
+   * items, XP orbs, arrows, holograms/displays and armor stands: hitting those
+   * only swings the arm (and attacking items/arrows gets a player kicked). */
+  private attackTarget(block: { intersect?: Vec3 } | null) {
+    const entity = this.bot.entity;
+    const eye = entity.position.offset(0, (entity as { eyeHeight?: number }).eyeHeight ?? 1.62, 0);
+    const reach = Math.min(3, block?.intersect ? block.intersect.distanceTo(eye) : 3);
+    const dir = new Vec3(-Math.sin(entity.yaw) * Math.cos(entity.pitch), Math.sin(entity.pitch), -Math.cos(entity.yaw) * Math.cos(entity.pitch)).normalize();
+    let best: { target: Bot["entity"]; distance: number } | null = null;
+    for (const target of Object.values(this.bot.entities)) {
+      if (target === entity || !ATTACKABLE.has(String(target.type)) || target.position.distanceTo(entity.position) > 6) continue;
+      const w = (target.width ?? 0.6) / 2, h = target.height ?? 1.8;
+      const distance = rayBox(eye, dir, target.position.offset(-w, 0, -w), target.position.offset(w, h, w));
+      if (distance !== null && distance <= reach && (!best || distance < best.distance)) best = { target, distance };
+    }
+    return best?.target ?? null;
   }
 
   transition(): void { this.bot.stopDigging?.(); this.nextButton = 0; }

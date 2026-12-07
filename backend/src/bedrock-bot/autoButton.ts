@@ -8,6 +8,8 @@ type Mode = "off" | "left" | "right";
 const key = (p: Vec) => `${p.x},${p.y},${p.z}`;
 const chunk = (p: Vec): Vec => ({ x: Math.floor(p.x / 16), y: Math.floor(p.y / 16), z: Math.floor(p.z / 16) });
 const finite = (p: any): p is Vec => p && [p.x, p.y, p.z].every(Number.isFinite);
+/** minecraft-data entity categories a left/right click may target. */
+const ATTACKABLE = new Set(["hostile", "mob", "animal", "passive", "ambient", "water_creature"]);
 
 /** Decode network subchunks into runtime IDs, without storing biomes or NBT.
  * Unknown/custom IDs remain opaque: they must never become transparent air. */
@@ -83,7 +85,7 @@ export class BedrockAutoButton {
   private sections = new Map<string, Uint32Array>();
   private airUpdates = new Map<string, { position: Vec; block_runtime_id: number }>();
   private pending = new Map<string, number>();
-  private entities = new Map<string, { runtime: bigint; unique: string; position: Vec; width: number; height: number }>();
+  private entities = new Map<string, { runtime: bigint; unique: string; kind: string; position: Vec; width: number; height: number }>();
   private dimension = 0;
   private air = 0;
   private useUntil = 0;
@@ -241,7 +243,10 @@ export class BedrockAutoButton {
     const view = this.sender.playerView;
     if (!view || Math.hypot(packet.position.x - view.position.x, packet.position.y - view.position.y, packet.position.z - view.position.z) > 12) { this.entities.delete(id); return; }
     const data = this.registry?.entitiesByName?.[String(packet.entity_type).replace("minecraft:", "")];
+    // Other players are never click targets.
+    if (!old && name === "add_player") return;
     this.entities.set(id, { runtime: BigInt(runtime), unique: String(packet.unique_id ?? packet.entity_id_self ?? old?.unique),
+      kind: old?.kind ?? String(packet.entity_type ?? "").replace("minecraft:", ""),
       position: name === "add_player" || name === "move_player" ? { ...packet.position, y: packet.position.y - 1.62 } : { ...packet.position },
       width: old?.width ?? data?.width ?? 0.6, height: old?.height ?? data?.height ?? 1.8 });
     if (this.entities.size > 128) this.entities.delete(this.entities.keys().next().value!);
@@ -299,7 +304,10 @@ export class BedrockAutoButton {
     const target = this.target(view);
     // Unknown world data cannot safely become a click through a wall.
     if (target === undefined) return {};
-    const entity = [...this.entities.values()].map(entity => ({ entity, hit: intersect(view.position, view.direction,
+    // Only living mobs are click targets. Attacking XP orbs, arrows or items
+    // (e.g. at a skeleton spawner) makes the Java server kick the player.
+    const entity = [...this.entities.values()].filter(entity => ATTACKABLE.has(String(this.registry.entitiesByName?.[entity.kind]?.type ?? "")))
+      .map(entity => ({ entity, hit: intersect(view.position, view.direction,
       { x: entity.position.x - entity.width / 2, y: entity.position.y, z: entity.position.z - entity.width / 2 },
       { x: entity.position.x + entity.width / 2, y: entity.position.y + entity.height, z: entity.position.z + entity.width / 2 }) }))
       .filter(({ hit }) => hit && hit.distance <= 3 && hit.distance < (target?.distance ?? 5))

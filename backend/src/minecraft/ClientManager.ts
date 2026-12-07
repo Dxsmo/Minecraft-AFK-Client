@@ -36,6 +36,7 @@ function toRuntimeConfig(account: MinecraftAccount): ClientRuntimeConfig {
     spawnerType: account.spawnerType,
     spawnerDropItems: spawner.dropItems,
     spawnerSellItems: spawner.sellItems,
+    spawnerMode: account.spawnerMode === "CONTINUOUS" ? "CONTINUOUS" : "ONCE",
   };
 }
 

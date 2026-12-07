@@ -6,10 +6,12 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import mc, { type Server, type ServerClient } from "minecraft-protocol";
 import minecraftData from "minecraft-data";
+import itemFactory from "prismarine-item";
 import { startMineflayer, type MineflayerSession } from "../../src/mineflayer-bot/session.js";
 import { MineflayerGateway } from "../../src/mineflayer-bot/gateway.js";
 import { createBotProcess } from "../../src/minecraft/botProcess.js";
 import readline from "node:readline";
+import { parseSellEarning } from "../../src/minecraft/sellEarnings.js";
 
 const servers: Server[] = [], sessions: MineflayerSession[] = [], directories: string[] = [];
 afterEach(async () => {
@@ -43,6 +45,177 @@ async function fixture(version = "1.16.5") {
 }
 
 describe("Mineflayer local TCP integration", () => {
+  it.each(["1.16.5", "26.1"])("forwards complete gradient-prefixed sale payouts on %s", async version => {
+    const f = await fixture(version);
+    const payout = "+$3.697,50 (Basis: $2.175, Bonus: +$1.522,50 durch 1.7x)";
+    const prefix = "[HugoSMP] ";
+    let component: any = { text: payout };
+    for (const text of [...prefix].reverse()) component = { text, color: "gray", extra: [component] };
+    if (version === "1.16.5") {
+      f.peers[0].write("chat", { message: JSON.stringify(component), position: 1, sender: "00000000-0000-0000-0000-000000000000" });
+    } else {
+      const nbt = (node: any): any => ({ type: "compound", value: {
+        text: { type: "string", value: node.text },
+        ...(node.extra ? { extra: { type: "list", value: { type: "compound", value: node.extra.map((child: any) => nbt(child).value) } } } : {}),
+      } });
+      f.peers[0].write("system_chat", { content: nbt(component), isActionBar: false });
+    }
+    await vi.waitFor(() => expect(f.events.filter(event => event.type === "chat")).toHaveLength(1));
+    const event = f.events.find(event => event.type === "chat")!;
+    expect(event).toMatchObject({ sender: null, message: prefix + payout });
+    expect(parseSellEarning(String(event.message))).toBe(3697.5);
+  });
+
+  it("sells despite repeated position corrections and still pauses after a real teleport", async () => {
+    const f = await fixture("26.1");
+    const commands: number[] = [];
+    let x = 0, teleportId = 1;
+    f.peers[0].on("chat_command", packet => { if (packet.command === "sell") commands.push(Date.now()); });
+    const corrections = setInterval(() => f.peers[0].write("position", {
+      x, y: 64, z: 0, dx: 0, dy: 0, dz: 0, yaw: 0, pitch: 0,
+      flags: {}, teleportId: ++teleportId, dismountVehicle: false,
+    }), 100);
+    try {
+      f.session.command({ type: "configure", autosell_enabled: true, autosell_interval_seconds: 0.25 });
+      await vi.waitFor(() => expect(commands).toHaveLength(1), { timeout: 3500 });
+      const teleportedAt = Date.now();
+      x = 10;
+      await vi.waitFor(() => expect(commands).toHaveLength(2), { timeout: 3500 });
+      expect(commands[1] - teleportedAt).toBeGreaterThanOrEqual(2000);
+      expect(f.events.filter(event => event.type === "warning")).toEqual([]);
+    } finally { clearInterval(corrections); }
+  });
+
+  it.each([
+    { version: "1.16.5", title: JSON.stringify({ text: "§aItems verkaufen" }), label: "legacy JSON" },
+    { version: "26.1", title: { type: "string", value: "§aItems verkaufen" }, label: "NBT string" },
+    { version: "26.1", title: { type: "compound", value: {
+      text: { type: "string", value: "§aItems " },
+      extra: { type: "list", value: { type: "compound", value: [{ text: { type: "string", value: "verkaufen" } }] } },
+    } }, label: "NBT compound" },
+  ])("activates AutoSell live and sells through a $label menu on $version", async ({ version, title }) => {
+    const f = await fixture(version);
+    const peer = f.peers[0];
+    const Item = itemFactory(version);
+    const empty = Item.toNotch(null);
+    const stock = Item.toNotch(new Item(minecraftData(version).itemsByName.stone.id, 64));
+    let stateId = 0;
+    const sendItems = (sold = false) => peer.write("window_items", {
+      windowId: 1, stateId: ++stateId, carriedItem: empty,
+      items: Array.from({ length: 63 }, (_, slot) => slot === 27 && !sold ? stock : empty),
+    });
+    const commands: string[] = [];
+    const clicks: Array<{ slot: number; mode: number }> = [];
+    const closes: number[] = [];
+    peer.on(version === "1.16.5" ? "chat" : "chat_command", packet => {
+      const command = packet.message ?? `/${packet.command}`;
+      commands.push(command);
+      if (command !== "/sell") return;
+      peer.write("open_window", { windowId: 1, inventoryType: 2, windowTitle: title });
+      sendItems();
+    });
+    peer.on("window_click", packet => {
+      if (packet.windowId !== 1) return;
+      clicks.push(packet);
+      if (version === "1.16.5") peer.write("transaction", { windowId: 1, action: packet.action, accepted: true });
+      sendItems(true);
+    });
+    peer.on("close_window", packet => closes.push(packet.windowId));
+    f.session.command({ type: "configure", autosell_enabled: true, autosell_interval_seconds: 0.25 });
+    await vi.waitFor(() => expect(closes.length).toBeGreaterThanOrEqual(2), { timeout: 5000 });
+    f.session.command({ type: "configure", autosell_enabled: false });
+    await vi.waitFor(() => expect(f.session.bot.currentWindow).toBeNull());
+    expect(commands.length).toBeGreaterThanOrEqual(2);
+    expect(commands.every(command => command === "/sell")).toBe(true);
+    expect(clicks.length).toBeGreaterThanOrEqual(2);
+    expect(clicks.every(click => click.slot === 27 && click.mode === 1)).toBe(true);
+    expect(f.events.filter(event => event.type === "warning")).toEqual([]);
+  });
+
+  it.each(["1.16.5", "26.1"])("sells all 36 stacks together every 250ms without waiting per stack on %s", async version => {
+    const f = await fixture(version);
+    const peer = f.peers[0];
+    const Item = itemFactory(version);
+    const empty = Item.toNotch(null);
+    const stock = Item.toNotch(new Item(minecraftData(version).itemsByName.stone.id, 64));
+    const title = version === "1.16.5" ? JSON.stringify({ text: "Items verkaufen" }) : { type: "string", value: "Items verkaufen" };
+    const cycles: Array<{ started: number; clicks: Array<{ slot: number; mode: number; action: number }> }> = [];
+    const closed: number[] = [];
+    let stateId = 0;
+    const sendItems = (sold: boolean) => peer.write("window_items", {
+      windowId: 1, stateId: ++stateId, carriedItem: empty,
+      items: Array.from({ length: 63 }, (_, slot) => slot >= 27 && !sold ? stock : empty),
+    });
+    peer.on(version === "1.16.5" ? "chat" : "chat_command", packet => {
+      if ((packet.message ?? `/${packet.command}`) !== "/sell") return;
+      cycles.push({ started: Date.now(), clicks: [] });
+      peer.write("open_window", { windowId: 1, inventoryType: 2, windowTitle: title });
+      sendItems(false);
+    });
+    peer.on("window_click", packet => {
+      if (packet.windowId !== 1) {
+        if (version === "1.16.5") peer.write("transaction", { windowId: packet.windowId, action: packet.action, accepted: true });
+        return;
+      }
+      const cycle = cycles.at(-1)!;
+      cycle.clicks.push(packet);
+      // Hold all server responses until the full inventory has been sent.
+      // A per-stack scheduler or per-transaction wait cannot finish this sale.
+      if (cycle.clicks.length !== 36) return;
+      if (version === "1.16.5") {
+        for (const click of cycle.clicks) peer.write("transaction", { windowId: 1, action: click.action, accepted: true });
+      }
+      sendItems(true);
+    });
+    peer.on("close_window", () => closed.push(Date.now()));
+    f.session.command({ type: "configure", autosell_enabled: true, autosell_interval_seconds: 0.25 });
+    await vi.waitFor(() => expect(closed.length).toBeGreaterThanOrEqual(3), { timeout: 5000 });
+    f.session.command({ type: "configure", autosell_enabled: false });
+    await vi.waitFor(() => expect(f.session.bot.currentWindow).toBeNull());
+    for (const cycle of cycles.slice(0, 3)) {
+      expect(cycle.clicks.map(click => click.slot)).toEqual(Array.from({ length: 36 }, (_, i) => i + 27));
+      expect(cycle.clicks.every(click => click.mode === 1)).toBe(true);
+    }
+    // Allow scheduling jitter while catching the previous >=1.8s inventory sweep.
+    expect(cycles[2].started - cycles[0].started).toBeLessThan(1000);
+    expect(f.events.filter(event => event.type === "warning")).toEqual([]);
+  });
+
+  it("keeps one-second sales when a virtual GUI leaves counts unchanged and pays only on close", async () => {
+    const f = await fixture("26.1");
+    const peer = f.peers[0];
+    const Item = itemFactory("26.1");
+    const empty = Item.toNotch(null);
+    const stock = Item.toNotch(new Item(minecraftData("26.1").itemsByName.stone.id, 64));
+    const commands: number[] = [], closes: number[] = [];
+    let stateId = 0, transfers = 0;
+    peer.on("chat_command", packet => {
+      if (packet.command !== "sell") return;
+      commands.push(Date.now());
+      peer.write("open_window", { windowId: 1, inventoryType: 2, windowTitle: { type: "string", value: "Items verkaufen" } });
+      // A full virtual chest cannot be predicted as an ordinary shift move.
+      peer.write("window_items", { windowId: 1, stateId: ++stateId, carriedItem: empty,
+        items: Array.from({ length: 63 }, (_, slot) => slot <= 27 ? stock : empty) });
+    });
+    peer.on("window_click", packet => { if (packet.windowId === 1 && packet.mode === 1) transfers++; });
+    peer.on("close_window", () => {
+      closes.push(Date.now());
+      peer.write("system_chat", { isActionBar: false,
+        content: { type: "string", value: "[HugoSMP] +$64 (Basis: $40, Bonus: +$24 durch 1.6x)" } });
+    });
+    f.session.command({ type: "configure", autosell_enabled: true, autosell_interval_seconds: 1 });
+    await vi.waitFor(() => expect(closes.length).toBeGreaterThanOrEqual(3), { timeout: 6500 });
+    f.session.command({ type: "configure", autosell_enabled: false });
+    await vi.waitFor(() => expect(f.session.bot.currentWindow).toBeNull());
+    for (let i = 1; i < 3; i++) {
+      expect(commands[i] - commands[i - 1]).toBeGreaterThanOrEqual(950);
+      expect(commands[i] - commands[i - 1]).toBeLessThan(1200);
+    }
+    expect(transfers).toBeGreaterThanOrEqual(3);
+    expect(f.events.filter(event => event.type === "chat").length).toBeGreaterThanOrEqual(3);
+    expect(f.events.filter(event => event.type === "warning")).toEqual([]);
+  });
+
   it("starts an isolated account process and drains it on stop", async () => {
     const f = await fixture("26.1");
     const cache = await mkdtemp(path.join(os.tmpdir(), "afk-child-test-")); directories.push(cache);

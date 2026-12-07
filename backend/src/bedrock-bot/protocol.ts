@@ -39,6 +39,7 @@ export interface Config {
   spawner_type?: string;
   spawner_drop_items?: string[];
   spawner_sell_items?: string[];
+  spawner_mode?: "once" | "continuous";
 }
 
 /** Behavior-only subset of Config, re-sent later to update settings live. */
@@ -46,6 +47,7 @@ export interface BehaviorConfig {
   spawner_type?: string;
   spawner_drop_items?: string[];
   spawner_sell_items?: string[];
+  spawner_mode?: "once" | "continuous";
   crouch_enabled?: boolean;
   auto_button?: "off" | "left" | "right";
   autosell_enabled?: boolean;

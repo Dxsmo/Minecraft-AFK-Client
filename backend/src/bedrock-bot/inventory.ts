@@ -42,7 +42,7 @@ export class BedrockInventory {
   private container: Container | null = null;
   private requestedAt: number | null = null;
   private targets: number[] | null = null;
-  private pending: Pending | null = null;
+  private pending = new Map<number, Pending>();
   private nextRequestId = -1;
   private openedAt = 0;
   private manualGuardUntil = 0;
@@ -82,7 +82,7 @@ export class BedrockInventory {
     this.titles.clear(); this.manualGuardUntil = 0; this.cancelledSellUntil = 0;
     this.player = null; this.container = null; this.requestedAt = null;
     this.hotbarSlot = 0;
-    this.targets = null; this.pending = null;
+    this.targets = null; this.pending.clear();
   }
 
   /** A lost inventory packet makes every cached stack potentially stale.
@@ -106,7 +106,7 @@ export class BedrockInventory {
       this.cancelledSellUntil = manualSell ? 0 : this.busy ? Date.now() + 10_000 : this.cancelledSellUntil;
     }
     if (this.container && (this.container.owned || closeForeign || scanOwned)) this.close();
-    this.requestedAt = null; this.targets = null; this.pending = null;
+    this.requestedAt = null; this.targets = null; this.pending.clear();
   }
 
   onOpen(packet: { window_id: WindowId; window_type: string; coordinates?: unknown }): void {
@@ -120,7 +120,7 @@ export class BedrockInventory {
     const owned = !manual && packet.window_type === "container" && (recentRequest || (!!title && sellTitle(title)));
     this.container = { id: packet.window_id, type: packet.window_type, items: null, owned, position, manual, title: title ?? null };
     if (this.multiplierScan && packet.window_type === "container") this.multiplierScan.windowId = packet.window_id;
-    this.openedAt = now; this.targets = null; this.pending = null;
+    this.openedAt = now; this.targets = null; this.pending.clear();
     if (title && sellTitle(title) && now < this.cancelledSellUntil) this.close();
   }
 
@@ -147,7 +147,7 @@ export class BedrockInventory {
   onClose(packet: { window_id: WindowId }): void {
     if (this.container?.id !== packet.window_id) return;
     if (this.multiplierScan?.windowId === packet.window_id) this.cancelMultiplierScan();
-    this.container = null; this.requestedAt = null; this.targets = null; this.pending = null;
+    this.container = null; this.requestedAt = null; this.targets = null; this.pending.clear();
     this.foregroundRequest = null;
   }
 
@@ -221,11 +221,13 @@ export class BedrockInventory {
         if (response.status === "ok" && foreground.menu === this.menuIdentity()) {
           for (const region of response.containers ?? []) {
             const kind = typeof region.slot_type === "string" ? region.slot_type : region.slot_type.container_id;
-            if (kind !== "container" && kind !== "level_entity") continue;
+            const items = kind === "container" || kind === "level_entity" ? this.container?.items
+              : ["inventory", "hotbar", "hotbar_and_inventory"].includes(kind) ? this.player : null;
+            if (!items) continue;
             for (const slot of region.slots) {
-              if (!this.container?.items || slot.slot < 0 || slot.slot >= this.container.items.length) continue;
-              this.container.items[slot.slot] = slot.count === 0 ? empty() : {
-                ...this.container.items[slot.slot], count: slot.count, stack_id: slot.item_stack_id, has_stack_id: 1,
+              if (slot.slot < 0 || slot.slot >= items.length) continue;
+              items[slot.slot] = slot.count === 0 ? empty() : {
+                ...items[slot.slot], count: slot.count, stack_id: slot.item_stack_id, has_stack_id: 1,
               };
             }
           }
@@ -233,12 +235,12 @@ export class BedrockInventory {
         this.foregroundRequest = null;
         continue;
       }
-      const pending = this.pending;
-      if (!pending || pending.id !== response.request_id) continue;
+      const pending = this.pending.get(response.request_id);
+      if (!pending) continue;
       if (response.status !== "ok") {
         // A sell menu can refuse tools/non-sellable items. Continue with other
         // slots instead of letting one rejected hotbar item block every sale.
-        this.pending = null;
+        this.pending.delete(pending.id);
         this.logFailure("Server hat einen Item-Transfer abgelehnt; überspringe diesen Slot");
         continue;
       }
@@ -257,7 +259,7 @@ export class BedrockInventory {
       // Never predict depletion over a pickup packet received during this request.
       // The response's counts and network IDs, or subsequent inventory packets,
       // are authoritative. Finish this slot once; new pickups wait for next cycle.
-      this.pending = null;
+      this.pending.delete(pending.id);
     }
   }
 
@@ -270,19 +272,24 @@ export class BedrockInventory {
       return;
     }
     if (now - this.openedAt >= 10_000) { this.fail("Verkaufsmenü/Inventar nicht vollständig bestätigt (10s Timeout)"); return; }
-    if (this.pending) {
-      if (now - this.pending.sentAt >= 2_000) this.fail("Item-Transfer nicht bestätigt (2s Timeout)");
+    if (this.pending.size) {
+      if ([...this.pending.values()].some(pending => now - pending.sentAt >= 2_000)) this.fail("Item-Transfer nicht bestätigt (2s Timeout)");
       return;
     }
     if (!menu.items || !this.player) return;
     this.targets ??= Array.from({ length: Math.min(36, this.player.length) }, (_, i) => i).filter(i => present(this.player![i]));
+    // Reserve a different empty destination for every in-flight source. Send
+    // the whole batch before waiting, so a full inventory costs one round trip
+    // rather than up to 36. Cached counts remain server-owned throughout.
+    const reserved = new Set<number>();
     while (this.targets.length) {
-      const source = this.targets.shift()!;
+      const source = this.targets[0];
       const item = this.player[source];
-      if (!present(item)) continue;
+      if (!present(item)) { this.targets.shift(); continue; }
       // Empty destinations avoid merging stacks with unknown server stack limits.
-      const destination = menu.items.findIndex(item => !present(item));
-      if (destination < 0) { this.close(); return; }
+      const destination = menu.items.findIndex((item, index) => !present(item) && !reserved.has(index));
+      if (destination < 0) break;
+      this.targets.shift();
       const requestId = this.nextRequestId--;
       const count = Math.min(255, item.count!);
       let sent: boolean;
@@ -306,15 +313,17 @@ export class BedrockInventory {
         } });
       }
       if (!sent) { this.fail("Item-Transfer konnte nicht gesendet werden"); return; }
-      this.pending = { id: requestId, source, destination, item: { ...item }, sentAt: now };
-      return;
+      this.pending.set(requestId, { id: requestId, source, destination, item: { ...item }, sentAt: now });
+      reserved.add(destination);
     }
-    this.close();
+    if (!this.pending.size) this.close();
   }
 
   private confirmLegacyTransfer(): void {
-    if (!this.pending || this.sender.authoritativeInventory) return;
-    if (!present(this.player?.[this.pending.source]) && present(this.container?.items?.[this.pending.destination])) this.pending = null;
+    if (this.sender.authoritativeInventory) return;
+    for (const pending of this.pending.values()) {
+      if (!present(this.player?.[pending.source]) && present(this.container?.items?.[pending.destination])) this.pending.delete(pending.id);
+    }
   }
 
   private menuIdentity(): string { return this.container ? `${this.container.id}:${this.menuGeneration}` : "player"; }
@@ -341,18 +350,25 @@ export class BedrockInventory {
   }
 
   /** One acknowledged stack request at a time. No inventory depletion is
-   * predicted; the scheduler observes server packets or a genuine payout. */
+   * predicted; the scheduler observes server packets or a genuine payout.
+   * Slots at or above the container size address the player inventory, as in
+   * snapshot(). "left" takes the whole stack (a normal left click), "drop"
+   * throws the whole stack out. */
   clickMenu(id: string, slot: number, action: "transfer" | "drop" | "left"): void {
     const menu = this.container;
-    if (!menu || id !== this.menuIdentity() || !Number.isInteger(slot) || !present(menu.items?.[slot])) throw new Error("Menü oder Inventarplatz nicht mehr verfügbar");
-    const item = menu.items![slot];
+    if (!menu?.items || id !== this.menuIdentity() || !Number.isInteger(slot) || slot < 0) throw new Error("Menü oder Inventarplatz nicht mehr verfügbar");
+    const fromPlayer = slot >= menu.items.length;
+    const index = fromPlayer ? slot - menu.items.length : slot;
+    const item = fromPlayer ? this.player?.[index] : menu.items[index];
+    if (!present(item) || (fromPlayer && index >= 36)) throw new Error("Menü oder Inventarplatz nicht mehr verfügbar");
     if (this.foregroundRequest) throw new Error("Vorherige Inventaraktion noch nicht bestätigt");
     if (action === "transfer") throw new Error("Spawner-Transfer wird nicht unterstützt");
-    const count = action === "drop" ? Math.min(255, item.count!) : 1;
+    if (fromPlayer && action !== "drop") throw new Error("Nur Droppen aus dem Spielerinventar wird unterstützt");
+    const count = Math.min(255, item.count!);
     if (this.sender.authoritativeInventory) {
       if (!Number.isInteger(item.stack_id) || item.stack_id! <= 0) throw new Error("Stack-ID fehlt; warte auf Inventarsynchronisation");
       const request = this.nextRequestId--;
-      const source = { slot_type: { container_id: "container" }, slot, stack_id: item.stack_id };
+      const source = { slot_type: { container_id: fromPlayer ? "hotbar_and_inventory" : "container" }, slot: index, stack_id: item.stack_id };
       const operation = action === "drop" ? { type_id: "drop", count, source, randomly: false }
         : { type_id: "take", count, source, destination: { slot_type: { container_id: "cursor" }, slot: 0, stack_id: 0 } };
       this.foregroundRequest = { id: request, menu: id, slot, item: { ...item } };
@@ -360,9 +376,10 @@ export class BedrockInventory {
         this.foregroundRequest = null; throw new Error("Inventaraktion konnte nicht gesendet werden");
       }
     } else {
-      const remaining = item.count! - count;
+      const origin = fromPlayer ? { source_type: "container", inventory_id: "inventory", slot: index }
+        : { source_type: "container", window_id: menu.id, inventory_id: menu.id, slot: index };
       const actions = [
-        { source_type: "container", window_id: menu.id, inventory_id: menu.id, slot, old_item: item, new_item: remaining > 0 ? { ...item, count: remaining } : empty() },
+        { ...origin, old_item: item, new_item: empty() },
         action === "drop" ? { source_type: "world_interaction", flags: 0, slot: 0, old_item: empty(), new_item: { ...item, count } }
           : { source_type: "container", window_id: 124, inventory_id: 124, slot: 0, old_item: empty(), new_item: { ...item, count } },
       ];
@@ -374,7 +391,7 @@ export class BedrockInventory {
     if (this.container) this.sender.packet("container_close", {
       window_id: this.container.id, window_type: this.container.type, server: false,
     });
-    this.container = null; this.requestedAt = null; this.targets = null; this.pending = null;
+    this.container = null; this.requestedAt = null; this.targets = null; this.pending.clear();
   }
 
   private logFailure(reason: string): void {

@@ -236,13 +236,25 @@ See [engine migration](docs/ENGINE-MIGRATION.md) for installation and login cach
   after 3 seconds; periodic and restart checks remain. Checks never toggle off.
 - Auto button Off/Left/Right repeats game interactions without a video
   session and restores it after respawns/reconnects. Game/server cooldowns apply.
+  Clicks use the looked-at block face; only living mobs are attacked (never
+  items, XP orbs, arrows, holograms or players, which servers kick for).
 - AutoSell shifts player inventory items into its current sale menu and waits
-  for acknowledgments. Timeouts recover with finite deadlines. World changes
+  for acknowledgments. Bedrock sends independent stacks together into separate
+  empty destinations, avoiding a round trip per stack. Completed Java batches
+  with unchanged counts close by the next sale deadline; only server payout
+  messages count as earnings. Timeouts recover with finite deadlines. World changes
   discard stale tasks. Announced restarts pause selling from 10 seconds before
   until **2 minutes after** the restart, including controller reconnects.
-- Manual commands take priority. `/desmo` reads nine `/sellmulti` categories.
-  CleanSpawner finds a reachable spawner and applies the configured keep/drop/
-  sell actions. Both editions request four chunks view distance;
+- Manual commands take priority. `/desmo` reads nine `/sellmulti` categories
+  (menu title is not required; small-caps tooltips are understood).
+- Spawner, page 1 only: drop items are clicked into the inventory and dropped
+  from there ("Ganze Seite droppen" when every stack is a drop item); "Alles
+  verkaufen" is pressed at 30+ sell-item stacks or when only sell items are
+  left. Mode "Nur bei Aktivierung" runs one cycle per Clean-spawner click
+  (max. 2 minutes); "Durchgehend aktiv" keeps the menu open 24/7, reopens it
+  after closes/teleports and pauses /sell. Held sneak is kept; it is lifted
+  for a single click only if a sneaking click does not open the spawner.
+  Both editions request four chunks view distance;
   simulation distance remains controlled by the server.
 - Clicking an account icon opens the searchable, alphabetically sorted chooser
   containing **1,489 transparent PNGs**, with custom upload still available.

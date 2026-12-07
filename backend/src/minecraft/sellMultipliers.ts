@@ -16,11 +16,29 @@ export function tooltipText(value: unknown): string {
   return "";
 }
 
+const SMALL_CAPS: Record<string, string> = {
+  "ᴀ": "a", "ʙ": "b", "ᴄ": "c", "ᴅ": "d", "ᴇ": "e", "ꜰ": "f", "ɢ": "g", "ʜ": "h", "ɪ": "i", "ᴊ": "j", "ᴋ": "k", "ʟ": "l", "ᴍ": "m",
+  "ɴ": "n", "ᴏ": "o", "ᴘ": "p", "ꞯ": "q", "ʀ": "r", "ꜱ": "s", "ᴛ": "t", "ᴜ": "u", "ᴠ": "v", "ᴡ": "w", "ʏ": "y", "ᴢ": "z",
+};
+
+/** Plain text with server "small caps" glyphs and full-width forms folded to
+ * ASCII, so tooltips like "ᴀᴋᴛᴜᴇʟʟᴇʀ ᴍᴜʟᴛɪᴘʟɪᴋᴀᴛᴏʀ" still match. */
+export function foldGlyphs(text: string): string {
+  return Array.from(text.normalize("NFKC"), char => SMALL_CAPS[char] ?? char).join("");
+}
+
+/** Lower-case, glyph-folded, single-spaced text for matching labels. */
+export function matchText(value: unknown): string {
+  return foldGlyphs(tooltipText(value)).toLowerCase().replace(/\s+/g, " ").trim();
+}
+
 export function readMultiplier(name: unknown, lore: unknown[]): SellMultiplier | null {
   const displayName = tooltipText(name).replace(/[\r\n]/g, " ").trim();
   if (!displayName || displayName.length > 256) return null;
-  const lines = lore.map(line => tooltipText(line).trim());
-  const multiplier = lines.map(line => line.match(/^(?:Aktueller\s+Multiplikator|Current\s+multiplier)\s*:?\s*(\d+(?:[.,]\d+)?[x×])\s*$/iu)?.[1]).find(Boolean);
+  // Leading bullets/arrows and glyph fonts are decoration, not content.
+  const lines = lore.map(line => foldGlyphs(tooltipText(line)).replace(/^[^\p{L}\p{N}]+/u, "").trim());
+  const multiplier = lines.map(line => line.match(/^(?:Aktueller\s+)?(?:Multiplikator|Current\s+multiplier|Multiplier)\s*:?\s*(\d+(?:[.,]\d+)?)\s*([x×])\s*$/iu))
+    .map(match => match ? match[1] + match[2] : undefined).find(Boolean);
   const progress = readProgress(lines);
   return multiplier && multiplier.length <= 32 && progress ? { name: displayName, multiplier, progress } : null;
 }

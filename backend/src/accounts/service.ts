@@ -35,6 +35,7 @@ const publicAccountSelect = {
   lastSellAt: true,
   spawnerType: true,
   spawnerActions: true,
+  spawnerMode: true,
   status: true,
   dashboardOrder: true,
   createdAt: true,

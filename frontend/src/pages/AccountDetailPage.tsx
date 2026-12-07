@@ -249,7 +249,7 @@ export function AccountDetailPage() {
             onClick={() => void handleCleanSpawner()}
             className="desktop-only btn btn-ghost btn-sm"
             disabled={liveStatus !== "ONLINE"}
-            title="Leert den anvisierten Spawner nach den Spawner-Einstellungen"
+            title="Startet den Spawner nach den Spawner-Einstellungen (einmaliger Durchlauf oder Dauerbetrieb)"
           >
             Clean spawner
           </button>

@@ -116,6 +116,7 @@ export class MinecraftClient extends EventEmitter {
         spawner_type: config.spawnerType,
         spawner_drop_items: config.spawnerDropItems,
         spawner_sell_items: config.spawnerSellItems,
+        spawner_mode: config.spawnerMode === "CONTINUOUS" ? "continuous" : "once",
       });
     }
   }
@@ -323,6 +324,7 @@ export class MinecraftClient extends EventEmitter {
       spawner_type: this.config.spawnerType,
       spawner_drop_items: this.config.spawnerDropItems,
       spawner_sell_items: this.config.spawnerSellItems,
+      spawner_mode: this.config.spawnerMode === "CONTINUOUS" ? "continuous" : "once",
     });
 
     this.hangTimer = setTimeout(() => {

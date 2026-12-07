@@ -64,7 +64,24 @@ describe("Bedrock automation with the installed wire codec", () => {
     expect(() => inventory.clickMenu(before.menuId, 0, "drop")).toThrow("nicht mehr");
     const current = inventory.snapshot(() => "minecraft:stone");
     inventory.clickMenu(current.menuId, 0, "left");
-    expect(packets.at(-1)!.params.requests[0].actions[0]).toMatchObject({ type_id: "take", count: 1, destination: { slot_type: { container_id: "cursor" } } });
+    // A normal left click takes the whole stack (the spawner plugin moves it to the inventory).
+    expect(packets.at(-1)!.params.requests[0].actions[0]).toMatchObject({ type_id: "take", count: 64, destination: { slot_type: { container_id: "cursor" } } });
+  });
+
+  it("drops a stack from the player inventory while a spawner menu is open", () => {
+    const { inventory, packets } = setup("1.26.51");
+    inventory.onContent({ window_id: 0, input: Array.from({ length: 36 }, (_, i) => i === 3 ? stack(77) : { network_id: 0 }) });
+    inventory.onOpen({ window_id: "first", window_type: "container" });
+    inventory.onContent({ window_id: "first", input: [stack(91), { network_id: 0 }] });
+    const snapshot = inventory.snapshot(() => "minecraft:bone");
+    expect(snapshot.playerSlots[0]).toBe(2);
+    inventory.clickMenu(snapshot.menuId, 2 + 3, "drop");
+    const request = packets.at(-1)!.params.requests[0];
+    expect(request.actions[0]).toMatchObject({ type_id: "drop", count: 64, source: { slot_type: { container_id: "hotbar_and_inventory" }, slot: 3, stack_id: 77 } });
+    inventory.onResponse({ responses: [{ status: "ok", request_id: request.request_id,
+      containers: [{ slot_type: { container_id: "hotbar_and_inventory" }, slots: [{ slot: 3, count: 0, item_stack_id: 0 }] }] }] });
+    expect(inventory.snapshot(() => "minecraft:bone").slots.map(slot => slot.slot)).toEqual([0]);
+    expect(() => inventory.clickMenu(snapshot.menuId, 2 + 3, "left")).toThrow();
   });
 
   it("encodes legacy spawner drops without predicting their completion", () => {
@@ -201,6 +218,15 @@ describe("Bedrock automation with the installed wire codec", () => {
     const attack = packets.find(p => p.name === "inventory_transaction")!.params.transaction;
     expect(attack).toMatchObject({ transaction_type: "item_use_on_entity", transaction_data: { action_type: "attack", entity_runtime_id: 99n } });
     expect(packets.at(-1)!.params.block_action).toEqual([expect.objectContaining({ action: "abort_break" })]);
+  });
+
+  it("never attacks XP orbs, arrows or other players, which gets a Geyser player kicked", () => {
+    const { sender, packets, held } = mouse("1.26.51", "left");
+    held.onEntity("add_entity", { runtime_id: 97n, unique_id: 97n, entity_type: "minecraft:xp_orb", position: { x: 0.5, y: 70, z: 1.5 } });
+    held.onEntity("add_entity", { runtime_id: 98n, unique_id: 98n, entity_type: "minecraft:arrow", position: { x: 0.5, y: 70, z: 1.5 } });
+    held.onEntity("add_player", { runtime_id: 96n, unique_id: 96n, position: { x: 0.5, y: 71.62, z: 1.5 } });
+    for (let i = 0; i < 5; i++) sender.tickInput();
+    expect(packets.filter(p => p.name === "inventory_transaction")).toHaveLength(0);
   });
 
   it("retries a failed release before applying the other button", () => {
@@ -340,7 +366,7 @@ describe("Bedrock automation with the installed wire codec", () => {
     expect(request.actions[0]).toMatchObject({ type_id: "place", count: 64,
       source: { slot_type: { container_id: "hotbar_and_inventory" }, slot: 0, stack_id: 99 }, destination: { slot_type: { container_id: "container" }, slot: 0, stack_id: 0 } });
     inventory.onResponse({ responses: [{ request_id: -999, status: "ok" }] });
-    inventory.tick(Date.now()); expect(packets).toHaveLength(1);
+    inventory.tick(Date.now()); expect(packets).toHaveLength(2);
     ack(inventory, request.request_id, 0, 0);
     inventory.tick(Date.now());
     expect(packets[1].params.requests[0].actions[0].destination.slot).toBe(1);
@@ -359,6 +385,91 @@ describe("Bedrock automation with the installed wire codec", () => {
     inventory.tick(Date.now()); expect(packets).toHaveLength(1);
     inventory.onSlot({ window_id: "first", slot: 0, item: stack(100) });
     inventory.tick(Date.now()); expect(packets.at(-1)!.name).toBe("container_close");
+  });
+
+  it.each(["1.21.50", "1.21.130", "1.26.40", "1.26.51"])("keeps one-second full-inventory cycles with delayed, out-of-order %s replies and immediate refills", version => {
+    const { sender, packets } = setup(version);
+    const behavior = new BehaviorState({ host: "localhost", port: 19132, auth_type: "offline", username: "Bot", cache_dir: "",
+      autosell_enabled: true, autosell_interval_seconds: 1 }, sender);
+    behavior.markSpawned(); vi.advanceTimersByTime(250); behavior.onTick();
+    for (let cycle = 0; cycle < 60; cycle++) {
+      expect(packets.filter(packet => packet.name === "command_request")).toHaveLength(cycle + 1);
+      vi.advanceTimersByTime(100);
+      const items = Array.from({ length: 36 }, (_, i) => stack(1000 + cycle * 36 + i));
+      behavior.inventory.onContent({ window_id: "inventory", input: items });
+      behavior.inventory.onOpen({ window_id: "first", window_type: "container" });
+      behavior.inventory.onContent({ window_id: "first", input: Array.from({ length: 54 }, empty) });
+      const start = packets.length;
+      behavior.onTick();
+      const requests = packets.slice(start).filter(packet => packet.name === "item_stack_request");
+      expect(requests).toHaveLength(36);
+      expect(requests.every(packet => packet.name === "item_stack_request")).toBe(true);
+      const actions = requests.map(packet => packet.params.requests[0].actions[0]);
+      expect(actions.map(action => action.source.slot)).toEqual(Array.from({ length: 36 }, (_, i) => i));
+      expect(new Set(actions.map(action => action.destination.slot)).size).toBe(36);
+      // No optimistic depletion while the server is still processing.
+      expect(behavior.inventory.snapshot(() => "stone").slots.filter(slot => slot.slot >= 54)).toHaveLength(36);
+      vi.advanceTimersByTime(250);
+      for (const packet of requests.slice(1).reverse()) {
+        const request = packet.params.requests[0], action = request.actions[0];
+        ack(behavior.inventory, request.request_id, action.source.slot, action.destination.slot);
+      }
+      behavior.onTick();
+      expect(behavior.inventory.busy).toBe(true);
+      const first = requests[0].params.requests[0];
+      ack(behavior.inventory, first.request_id, first.actions[0].source.slot, first.actions[0].destination.slot);
+      behavior.inventory.onContent({ window_id: "inventory", input: items });
+      behavior.onTick();
+      expect(packets.at(-1)!.name).toBe("container_close");
+      expect(behavior.inventory.busy).toBe(false);
+      vi.advanceTimersByTime(649); behavior.onTick();
+      expect(packets.filter(packet => packet.name === "command_request")).toHaveLength(cycle + 1);
+      vi.advanceTimersByTime(1); behavior.onTick();
+    }
+    expect(packets.filter(packet => packet.name === "container_close")).toHaveLength(60);
+    expect(vi.mocked(process.stdout.write).mock.calls.map(([line]) => String(line)).join("")).not.toMatch(/AutoSell/);
+  });
+
+  it.each([true, false])("reserves only available destinations and waits for the full batch with authoritative=%s", authoritative => {
+    const { sender, inventory, packets } = setup(); sender.authoritativeInventory = authoritative;
+    open(inventory, Array.from({ length: 36 }, (_, i) => stack(1000 + i)));
+    inventory.tick(Date.now());
+    expect(packets).toHaveLength(27);
+    if (authoritative) {
+      const requests = packets.map(packet => packet.params.requests[0]);
+      expect(new Set(requests.map(request => request.actions[0].destination.slot)).size).toBe(27);
+      for (const request of requests.slice(1)) ack(inventory, request.request_id, request.actions[0].source.slot, request.actions[0].destination.slot);
+      inventory.tick(Date.now()); expect(inventory.busy).toBe(true);
+      ack(inventory, requests[0].request_id, 0, 0);
+    } else {
+      for (let slot = 26; slot > 0; slot--) {
+        inventory.onSlot({ window_id: "inventory", slot, item: empty() });
+        inventory.onSlot({ window_id: "first", slot, item: stack(2000 + slot) });
+      }
+      inventory.tick(Date.now()); expect(inventory.busy).toBe(true);
+      inventory.onSlot({ window_id: "inventory", slot: 0, item: empty() });
+      inventory.onSlot({ window_id: "first", slot: 0, item: stack(2000) });
+    }
+    inventory.tick(Date.now());
+    expect(packets).toHaveLength(28);
+    expect(packets.at(-1)!.name).toBe("container_close");
+    expect(inventory.snapshot(() => "stone").slots.map(slot => slot.slot)).toEqual(Array.from({ length: 9 }, (_, i) => i + 27));
+  });
+
+  it("ignores acknowledgements from an interrupted batch even when the next menu reuses its ID", () => {
+    const { inventory, packets } = setup();
+    open(inventory, [stack(99), stack(100)]); inventory.tick(Date.now());
+    const oldRequests = packets.map(packet => packet.params.requests[0].request_id);
+    inventory.interrupt();
+    open(inventory, [stack(199), stack(200)]); inventory.tick(Date.now());
+    for (const id of oldRequests) ack(inventory, id, 0, 0);
+    inventory.tick(Date.now());
+    expect(inventory.busy).toBe(true);
+    expect(inventory.snapshot(() => "stone").slots.map(slot => slot.count)).toEqual([64, 64]);
+    inventory.onResponse({ responses: [{ request_id: -3, status: "error" }] });
+    inventory.tick(Date.now()); expect(inventory.busy).toBe(true);
+    ack(inventory, -4, 1, 1); inventory.tick(Date.now());
+    expect(inventory.busy).toBe(false);
   });
 
   it("keeps the join deadline bounded despite continuous pickups and retries selling", () => {
@@ -466,7 +577,7 @@ describe("Bedrock automation with the installed wire codec", () => {
     inventory.onResponse({ responses: [{ request_id: -1, status: "error" }] });
     inventory.tick(Date.now());
     expect(packets[1].params.requests[0].actions[0].source.slot).toBe(1);
-    ack(inventory, -2, 1, 0); inventory.tick(Date.now());
+    ack(inventory, -2, 1, 1); inventory.tick(Date.now());
     expect(packets.at(-1)!.name).toBe("container_close");
   });
 

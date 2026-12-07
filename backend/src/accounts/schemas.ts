@@ -43,6 +43,7 @@ export const createAccountSchema = z
     autoSellCommand: z.literal("/sell").default("/sell"),
     spawnerType: z.enum(["", ...SPAWNER_TYPE_IDS] as [string, ...string[]]).default(""),
     spawnerActions: spawnerActions.default({}).transform((v) => JSON.stringify(v)),
+    spawnerMode: z.enum(["ONCE", "CONTINUOUS"]).default("ONCE"),
   });
 
 /**
@@ -67,6 +68,7 @@ export const updateAccountSchema = z.object({
   autoSellCommand: z.literal("/sell").optional(),
   spawnerType: z.enum(["", ...SPAWNER_TYPE_IDS] as [string, ...string[]]).optional(),
   spawnerActions: spawnerActions.optional().transform((v) => (v ? JSON.stringify(v) : undefined)),
+  spawnerMode: z.enum(["ONCE", "CONTINUOUS"]).optional(),
 });
 
 export const assignUsersSchema = z.object({

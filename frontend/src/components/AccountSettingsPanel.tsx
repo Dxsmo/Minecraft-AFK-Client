@@ -34,6 +34,7 @@ export function AccountSettingsPanel({
   const [spawnerActions, setSpawnerActions] = useState<Record<string, SpawnerAction>>(
     account.spawnerActions ?? {},
   );
+  const [spawnerMode, setSpawnerMode] = useState<"ONCE" | "CONTINUOUS">(account.spawnerMode ?? "ONCE");
   const [assigned, setAssigned] = useState<Set<string>>(new Set(account.assignments.map((a) => a.userId)));
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -63,6 +64,7 @@ export function AccountSettingsPanel({
         autoSellCommand: "/sell",
         spawnerType,
         spawnerActions,
+        spawnerMode,
       });
       if (canManageAccess) {
         await api.put(`/minecraft/accounts/${account.id}/assignments`, { userIds: Array.from(assigned) });
@@ -121,7 +123,7 @@ export function AccountSettingsPanel({
       label: "Spawner",
       icon: "cube",
       on: spawnerType !== "",
-      meta: getSpawnerType(spawnerType)?.label,
+      meta: [getSpawnerType(spawnerType)?.label, spawnerType && spawnerMode === "CONTINUOUS" ? "24/7" : ""].filter(Boolean).join(" · ") || undefined,
     },
     ...(canManageAccess ? [{ id: "users", label: "Access", icon: "users" as CatIcon, meta: `${assigned.size} assigned` }] : []),
   ];
@@ -291,7 +293,7 @@ export function AccountSettingsPanel({
               <>
                 <Toggle
                   label="Enabled"
-                  description="Öffnet das Verkaufsmenü einmalig und lässt es offen: Items werden hineingeschoben, der Bestätigen-Knopf gedrückt, und das wiederholt sich. Bei einem Fehler wird das Menü automatisch neu geöffnet."
+                  description="Verkauft pro Durchlauf das gesamte Inventar über /sell und schließt danach das Menü. Das Intervall bestimmt den Abstand zwischen den Verkaufsstarts. Bei einem Fehler wird der Verkauf erneut versucht."
                   checked={autoSellEnabled}
                   onChange={setAutoSellEnabled}
                 />
@@ -304,11 +306,33 @@ export function AccountSettingsPanel({
 
             {active.id === "spawner" && (
               <>
+                <fieldset className="space-y-2">
+                  <legend className="label">Ablauf</legend>
+                  <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Spawner-Ablauf">
+                    {([
+                      ["CONTINUOUS", "Durchgehend aktiv", "Spawner-Menü bleibt 24/7 offen und wird laufend geleert. /sell ist dabei pausiert."],
+                      ["ONCE", "Nur bei Aktivierung starten", "Ein Durchlauf pro Klick auf „Clean spawner“, bis keine Drop-Items mehr auf der Seite sind."],
+                    ] as const).map(([value, label, hint]) => (
+                      <label key={value} className="cursor-pointer rounded-lg border px-3 py-3 text-sm focus-within:ring-2"
+                        style={{ borderColor: spawnerMode === value ? "var(--accent)" : "var(--border)",
+                          backgroundColor: spawnerMode === value ? "var(--accent-soft)" : "transparent",
+                          color: spawnerMode === value ? "var(--accent)" : "var(--text)" }}>
+                        <input type="radio" name="spawner-mode" value={value} checked={spawnerMode === value}
+                          onChange={() => setSpawnerMode(value)} className="sr-only" />
+                        <span className="block font-medium">{label}</span>
+                        <span className="mt-1 block text-xs" style={{ color: "var(--text-subtle)" }}>{hint}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+
                 <p className="text-xs" style={{ color: "var(--text-subtle)" }}>
-                  Wähle den Spawner-Typ, vor dem dieser Account steht. Danach kannst du für
-                  jede Item-Art festlegen, ob sie aus dem Spawner <b>gedroppt</b> oder über
-                  den grünen Knopf <b>verkauft</b> wird. Gedroppt wird immer zuerst, und beides
-                  stoppt, sobald weniger als 2 Stacks der Art übrig sind.
+                  Wähle den Spawner-Typ, vor dem dieser Account steht, und lege pro Item fest,
+                  was passiert. <b>Droppen</b>: Stacks werden aus dem Spawner ins Inventar geklickt
+                  und weggeworfen (stehen nur Drop-Items auf der Seite, wird „Ganze Seite droppen“
+                  benutzt). <b>Verkaufen</b>: Ab 30 Stacks auf der Seite oder wenn nur noch
+                  Verkaufs-Items übrig sind, wird „Alles verkaufen“ gedrückt. Es wird nur die
+                  erste Seite bearbeitet; Sneaken läuft dabei weiter.
                 </p>
 
                 <div>

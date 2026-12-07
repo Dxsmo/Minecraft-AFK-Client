@@ -5,6 +5,8 @@ import type { Config, Command } from "../bedrock-bot/protocol.js";
 import { MineflayerGateway } from "./gateway.js";
 import { selectJavaVersion } from "../minecraft/versions.js";
 import { microsoftClientOptions } from "../minecraft/microsoftClient.js";
+import { onPositionChange } from "./positionChanges.js";
+import { chatText } from "./chatText.js";
 
 export interface MineflayerSession { bot: Bot; command(command: Command): void; stop(): void }
 
@@ -94,7 +96,7 @@ export function startMineflayer(config: Config, emit: BotOutput, ended: (code: n
   bot.on("login", () => { profile(); spawned = false; behaviors.joining(); gateway.transition(); emit({ type: "login" }); });
   bot.on("spawn", worldReady);
   bot.on("respawn", () => { spawned = false; behaviors.joining(); gateway.transition(); });
-  bot.on("forcedMove", () => {
+  onPositionChange(bot, () => {
     if (spawned) { behaviors.transition(); gateway.transition(); }
     else {
       // Some proxies never send update_health, which Mineflayer otherwise
@@ -106,7 +108,7 @@ export function startMineflayer(config: Config, emit: BotOutput, ended: (code: n
   });
   bot.on("death", () => { spawned = false; behaviors.joining(); });
   bot.on("message", (message, _position, sender?: string) => {
-    const text = message.toString();
+    const text = chatText(message);
     const name = sender ? bot.players?.[sender]?.username ?? sender : null;
     behaviors.onChat(name, text); emit({ type: "chat", sender: name, message: text });
   });

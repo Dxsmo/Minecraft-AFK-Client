@@ -1,9 +1,11 @@
 import { isBlockedAfkCommand, AFK_BLOCK_MESSAGE } from "../minecraft/slashCommands.js";
-import { readMultiplier, tooltipText } from "../minecraft/sellMultipliers.js";
+import { matchText, readMultiplier, tooltipText } from "../minecraft/sellMultipliers.js";
 import { parseSellEarning } from "../minecraft/sellEarnings.js";
 
 export type BehaviorConfig = { crouch_enabled?: boolean; auto_button?: "off" | "left" | "right"; autosell_enabled?: boolean;
-  autosell_interval_seconds?: number; autosell_command?: string; spawner_type?: string; spawner_drop_items?: string[]; spawner_sell_items?: string[] };
+  autosell_interval_seconds?: number; autosell_command?: string; spawner_type?: string; spawner_drop_items?: string[]; spawner_sell_items?: string[];
+  /** "continuous": keep the spawner menu open 24/7; "once": one cycle per Clean-Spawner click. */
+  spawner_mode?: "once" | "continuous" };
 export type GameSlot = { slot: number; itemId: string; count: number; displayName: string; tooltipLines: string[] };
 export type GameInventory = { menuId: string; title: string; containerSlots: number[]; playerSlots: number[]; slots: GameSlot[] };
 export interface GameGateway {
@@ -16,12 +18,21 @@ export interface GameGateway {
   click(menu: string, slot: number, action: "transfer" | "drop" | "left"): Promise<void>;
   transferAll?(menu: string): Promise<void>;
   close(menu: string): Promise<void>;
-  openSpawner(crouch: boolean): Promise<boolean>;
+  /** Right-click the nearest reachable spawner. `releaseSneak` briefly lifts held
+   * sneak for this one click (only used when a sneaking click did not open it). */
+  openSpawner(releaseSneak: boolean): Promise<boolean>;
 }
 export type BotOutput = (event: Record<string, unknown>) => void;
 type Sell = { requested: number; opened: number | null; menu: string | null; targets: number[] | null; pending: { slot: GameSlot; batch?: GameSlot[]; at: number; confirmed: boolean } | null };
-type Foreground = { kind: "multipliers" | "spawner"; deadline: number; opened: number | null; menu: string | null; previousMenu: string; phase: "drop" | "sell"; next: number;
-  pending: { fingerprint: string; slot?: GameSlot; at: number; confirmed: boolean } | null };
+type Foreground = { kind: "multipliers"; deadline: number; opened: number | null; menu: string | null; previousMenu: string; next: number };
+type SpawnerJob = { mode: "once" | "continuous"; deadline: number; requested: number; releaseTried: boolean; opened: number | null; menu: string | null;
+  previousMenu: string; next: number; pending: { fingerprint: string; at: number } | null; misses: number; lastSell: number; actions: number };
+type SpawnerAction = { kind: "drop_player" | "take" | "drop_page" | "sell"; slot: number } | { kind: "idle"; reason?: string };
+/** Stacks of sell-configured items on the first page that trigger "Alles verkaufen". */
+export const SPAWNER_SELL_STACKS = 30;
+const SPAWNER_STEP_MS = 250;
+const SPAWNER_CONFIRM_MS = 3000;
+const SPAWNER_ONCE_LIMIT_MS = 120_000;
 const plain = (text: string) => tooltipText(text).trim();
 const sellTitle = (text: string) => /^(items verkaufen|sell)$/i.test(plain(text));
 const teleportSuccess = (text: string) => /^(?:<(?:HugoSMP)>|\[HugoSMP\])?\s*(?:Du wurdest zu deinem Home .+ teleportiert!|[^:]+ hat deine Teleportations-Anfrage angenommen!|Du hast die Teleportations-Anfrage von .+ angenommen!)$/i.test(plain(text));
@@ -47,6 +58,10 @@ export class AutomationBehaviors {
   private generation = 0;
   private inventoryBlockedUntil = 0;
   private lastQueueWarning = -Infinity;
+  private spawner: SpawnerJob | null = null;
+  private nextSpawnerAt = 0;
+  private spawnerWarnings = new Map<string, number>();
+  private lastSpawnerOpenLog = -Infinity;
 
   constructor(config: BehaviorConfig, private game: GameGateway, private emit: BotOutput, private clock = Date.now) {
     this.cfg = { ...config };
@@ -54,11 +69,20 @@ export class AutomationBehaviors {
 
   async configure(config: BehaviorConfig): Promise<void> {
     const changed = config.autosell_enabled !== this.cfg.autosell_enabled || config.autosell_interval_seconds !== this.cfg.autosell_interval_seconds || config.autosell_command !== this.cfg.autosell_command;
+    const wasContinuous = this.spawnerContinuous;
     this.cfg = { ...config };
     await this.game.held(this.cfg);
-    if (!config.autosell_enabled) await this.cancelSell();
+    if (!config.autosell_enabled || this.spawnerContinuous) await this.cancelSell();
     if (changed) this.nextSell = this.clock();
+    if (this.spawnerContinuous && !wasContinuous) this.nextSpawnerAt = this.clock();
+    if (!this.spawnerContinuous && this.spawner?.mode === "continuous") await this.stopSpawner("Spawner: Dauerbetrieb beendet; Menü geschlossen");
+    else if (this.spawner && !this.cfg.spawner_type) await this.stopSpawner("Spawner: kein Spawner-Typ mehr eingestellt; Menü geschlossen");
   }
+
+  /** Continuous spawner mode owns the GUI permanently; /sell stays paused. */
+  get spawnerContinuous(): boolean { return this.cfg.spawner_mode === "continuous" && !!this.cfg.spawner_type; }
+  /** True when a continuous spawner job is due to be (re)opened. */
+  get wantsSpawner(): boolean { return this.online && this.spawnerContinuous && !this.spawner && this.clock() >= this.nextSpawnerAt; }
 
   async spawned(): Promise<void> {
     this.online = true;
@@ -73,6 +97,7 @@ export class AutomationBehaviors {
     this.readyAt = this.clock() + 2000;
     this.nextSell = this.readyAt;
     this.nextSneak = 0;
+    this.nextSpawnerAt = this.readyAt + 1000;
     this.scheduleSneak();
   }
 
@@ -104,7 +129,6 @@ export class AutomationBehaviors {
     // alone must not turn a successful sale into a timeout.
     if (/^(?:\[HugoSMP\]|<HugoSMP>)?\s*\+\$/i.test(plain(message)) && parseSellEarning(message) !== null) {
       if (this.sell?.pending) this.sell.pending.confirmed = true;
-      if (this.foreground?.kind === "spawner" && this.foreground.phase === "sell" && this.foreground.pending) this.foreground.pending.confirmed = true;
     }
     if (/^(?:\[HugoSMP\]\s*)?Du kannst dies nicht tun, weil dein Inventar gerade gespeichert oder geladen wird[.!]?$/i.test(plain(message))) {
       this.resetTasks(); this.inventoryBlockedUntil = this.clock() + 2000;
@@ -118,21 +142,22 @@ export class AutomationBehaviors {
     if (this.sneakChecks.length > 64) this.sneakChecks.shift();
   }
 
-  private resetTasks(): void { this.generation++; this.sell = null; this.foreground = null; }
+  private resetTasks(): void { this.generation++; this.sell = null; this.foreground = null; this.spawner = null; }
 
   /** Native AutoSell has its own game-thread timer. Idle maintenance must not
    * repeatedly run the backend sale loop for every incoming world snapshot. */
   needsTick(): boolean {
     if (!this.online) return false;
     const now = this.clock();
-    return !!this.commands.length || !!this.foreground || !!this.sell
+    return !!this.commands.length || !!this.foreground || !!this.sell || !!this.spawner || this.spawnerContinuous
       || (!!this.cfg.crouch_enabled && (now >= this.nextSneak || (this.sneakChecks[0] ?? Infinity) <= now))
       || (!this.game.nativeAutosell && !!this.cfg.autosell_enabled);
   }
 
-  get hasForegroundWork(): boolean { return this.commands.length > 0 || this.foreground !== null; }
+  get hasForegroundWork(): boolean { return this.commands.length > 0 || this.foreground !== null || this.spawner !== null; }
   get ownsInteraction(): boolean { return this.hasForegroundWork || this.sell !== null || this.clock() < this.manualUntil; }
-  cancelForeground(): void { this.commands.length = 0; this.resetTasks(); }
+  /** A manual command/menu takes over; a continuous spawner reopens 5s later. */
+  cancelForeground(): void { this.commands.length = 0; this.resetTasks(); this.nextSpawnerAt = this.clock() + 5000; }
 
   dispose(): void {
     this.online = false; this.resetTasks(); this.commands.length = 0; this.sneakChecks.length = 0;
@@ -165,6 +190,12 @@ export class AutomationBehaviors {
     if (paused) { await this.cancelSell(); return; }
     if (now < this.readyAt) return;
     if (this.foreground) { await this.tickForeground(now); return; }
+    if (this.spawner) { await this.tickSpawner(now); return; }
+    if (this.spawnerContinuous) {
+      // /sell is fully paused while the spawner runs 24/7.
+      if (now >= this.nextSpawnerAt && now >= this.manualUntil) await this.startSpawner("continuous");
+      return;
+    }
     if (!this.cfg.autosell_enabled || now < this.manualUntil) return;
     if (!this.game.nativeAutosell) await this.tickSell(now);
   }
@@ -188,7 +219,7 @@ export class AutomationBehaviors {
       // The native SendChat action atomically pauses selling and closes its
       // actual current menu. Inventory telemetry/settings writes must not hold
       // or discard a typed command, including during server loading locks.
-      this.sell = null; this.foreground = null;
+      this.sell = null; this.foreground = null; this.spawner = null; this.nextSpawnerAt = this.clock() + 5000;
       await this.dispatch(command.text);
       this.manualUntil = this.clock() + 5000;
       if (/^\/(?:tpaccept|tpyes)(?:\s|$)/i.test(command.text)) this.scheduleSneak();
@@ -199,6 +230,8 @@ export class AutomationBehaviors {
     const generation = this.generation;
     this.sell = null;
     this.foreground = null;
+    this.spawner = null;
+    this.nextSpawnerAt = this.clock() + 5000;
     const inventory = await this.game.inventory().catch(error => {
       // Typed commands need no inventory snapshot. Keep menu-dependent tasks
       // strict, but don't discard /home etc. during a telemetry resync.
@@ -211,12 +244,9 @@ export class AutomationBehaviors {
       await this.dispatch("/sellmulti");
       if (generation !== this.generation) return;
       const now = this.clock();
-      this.foreground = { kind: "multipliers", deadline: now + 10_000, opened: null, menu: null, previousMenu: inventory.menuId, phase: "drop", pending: null, next: now };
+      this.foreground = { kind: "multipliers", deadline: now + 10_000, opened: null, menu: null, previousMenu: inventory.menuId, next: now };
     } else if (command.type === "clean_spawner") {
-      if (!await this.game.openSpawner(!!this.cfg.crouch_enabled)) { this.emit({ type: "warning", message: "CleanSpawner: kein erreichbarer Spawner gefunden" }); return; }
-      if (generation !== this.generation) return;
-      const now = this.clock();
-      this.foreground = { kind: "spawner", deadline: now + 60_000, opened: null, menu: null, previousMenu: inventory.menuId, phase: "drop", pending: null, next: now + 400 };
+      await this.startSpawner(this.spawnerContinuous ? "continuous" : "once", inventory.menuId, true);
     } else if (command.text) {
       await this.dispatch(command.text);
       this.manualUntil = this.clock() + 5000;
@@ -270,6 +300,16 @@ export class AutomationBehaviors {
         return current && current.itemId === previous.itemId && current.count >= previous.count;
       });
       if (!sale.pending.confirmed && unchanged) {
+        // A batch has already attempted every target. Virtual sell menus can
+        // keep/refill the same counts, and some only pay out when closed.
+        // Finish that pass at the next scheduled sale instead of imposing a
+        // five-second confirmation wait on every short interval. This does
+        // not count as a confirmed payout; earnings still come from chat.
+        if (sale.pending.batch && now >= this.nextSell) {
+          await this.cancelSell();
+          await this.tick();
+          return;
+        }
         if (now - sale.pending.at >= 5000) await this.failSell("Item-Transfer wurde nicht bestätigt");
         return;
       }
@@ -310,69 +350,199 @@ export class AutomationBehaviors {
     if (now >= task.deadline) {
       if (task.menu) await this.closeOwned(task.menu);
       this.foreground = null;
-      this.emit({ type: "warning", message: task.kind === "multipliers" ? "Desmo: SELL MULTI nicht vollständig lesbar (10s Timeout)" : "CleanSpawner: Zeitlimit erreicht; Menü geschlossen" });
+      this.emit({ type: "warning", message: `Desmo: SELL MULTI nicht vollständig lesbar (10s Timeout); ${this.describeMultiplierMenu(inventory, task)}; keine unvollständigen Ergebnisse ausgegeben` });
       return;
     }
     if (!inventory.containerSlots.length) { if (task.menu) this.foreground = null; return; }
     if (inventory.menuId === task.previousMenu) return;
     if (task.menu && task.menu !== inventory.menuId) { this.foreground = null; return; }
     if (!task.menu) { task.menu = inventory.menuId; task.opened = now; }
-    if (task.kind === "multipliers") {
-      if (!/^sell multi$/i.test(plain(inventory.title))) return;
-      const entries = inventory.containerSlots.slice(0, 9).map(index => {
-        const slot = inventory.slots.find(item => item.slot === index);
-        return slot ? readMultiplier(slot.displayName, slot.tooltipLines) : null;
-      });
-      if (entries.length === 9 && entries.every(Boolean)) {
-        await this.game.close(inventory.menuId); this.foreground = null;
-        this.emit({ type: "sell_multipliers", entries });
-      }
+    // The title may be drawn with resource-pack glyphs or small caps
+    // ("SELLMULTI"). Only the menu opened after our own /sellmulti plus nine
+    // valid tooltips identifies it, so the title is not required to match.
+    const entries = this.multiplierEntries(inventory);
+    if (entries.length === 9 && entries.every(Boolean)) {
+      await this.game.close(inventory.menuId); this.foreground = null;
+      this.emit({ type: "sell_multipliers", entries });
+    }
+  }
+
+  private multiplierEntries(inventory: GameInventory) {
+    return inventory.containerSlots.slice(0, 9).map(index => {
+      const slot = inventory.slots.find(item => item.slot === index);
+      return slot ? readMultiplier(slot.displayName, slot.tooltipLines) : null;
+    });
+  }
+
+  private describeMultiplierMenu(inventory: GameInventory, task: Foreground): string {
+    if (!inventory.containerSlots.length || inventory.menuId === task.previousMenu) return "kein Menü geöffnet";
+    const entries = this.multiplierEntries(inventory);
+    const bounded = (text: string) => Array.from(plain(text).replace(/[\r\n]/g, " ")).slice(0, 160).join("");
+    let detail = `Titel ${JSON.stringify(bounded(inventory.title))}; ${inventory.containerSlots.length} GUI-Slots; Tooltips vollständig ${entries.filter(Boolean).length}/9`;
+    const first = entries.findIndex(entry => !entry);
+    const slot = first >= 0 ? inventory.slots.find(item => item.slot === inventory.containerSlots[first]) : undefined;
+    if (first >= 0) detail += slot ? `; Slot ${first + 1}: Name ${JSON.stringify(bounded(slot.displayName))}, Lore ${JSON.stringify(slot.tooltipLines.slice(0, 6).map(bounded))}` : `; Slot ${first + 1} leer`;
+    return detail;
+  }
+
+  // --- Spawner -------------------------------------------------------------
+
+  private spawnerWarning(message: string, everyMs = 60_000): void {
+    const now = this.clock();
+    if (now - (this.spawnerWarnings.get(message) ?? -Infinity) < everyMs) return;
+    this.spawnerWarnings.set(message, now);
+    this.emit({ type: "warning", message });
+  }
+
+  /** Opens the spawner within reach. A sneaking click is tried first so held
+   * sneak is never released unless the server ignores that click. */
+  private async startSpawner(mode: "once" | "continuous", previousMenu?: string, manual = false): Promise<void> {
+    const generation = this.generation;
+    if (!this.cfg.spawner_type) {
+      this.emit({ type: "warning", message: "Spawner: kein Spawner-Typ in den Einstellungen gewählt" });
       return;
     }
-    const stock = inventory.slots.filter(slot => inventory.containerSlots.includes(slot.slot) && slot.count > 0);
-    if (!stock.length && now - task.opened! < 1000) return;
-    const names = task.phase === "drop" ? this.cfg.spawner_drop_items ?? [] : this.cfg.spawner_sell_items ?? [];
-    const matching = this.cfg.spawner_type ? stock.filter(slot => names.includes(slot.itemId)) : [...stock].sort((a, b) => b.slot - a.slot);
-    const legacyDone = !this.cfg.spawner_type && !stock.some(slot => slot.slot === inventory.containerSlots[2]);
-    const fingerprint = matching.map(slot => `${slot.slot}:${slot.itemId}:${slot.count}`).join("|");
-    if (task.pending) {
-      const before = task.pending.slot;
-      const current = before && stock.find(slot => slot.slot === before.slot);
-      const unchanged = before ? current && current.itemId === before.itemId && current.count >= before.count
-        : fingerprint === task.pending.fingerprint;
-      if (unchanged && !task.pending.confirmed) {
-        if (now - task.pending.at >= 5000) {
-          await this.closeOwned(inventory.menuId); this.foreground = null;
-          this.emit({ type: "warning", message: "CleanSpawner: Änderung wurde nicht bestätigt; Vorgang abgebrochen" });
-        }
+    if (previousMenu === undefined) {
+      const inventory = await this.game.inventory();
+      if (generation !== this.generation) return;
+      if (inventory.containerSlots.length) await this.game.close(inventory.menuId);
+      previousMenu = inventory.menuId;
+    }
+    const opened = await this.game.openSpawner(false);
+    if (generation !== this.generation) return;
+    const now = this.clock();
+    if (!opened) {
+      this.nextSpawnerAt = now + 30_000;
+      if (manual) this.emit({ type: "warning", message: "Spawner: kein erreichbarer Spawner gefunden" });
+      else this.spawnerWarning("Spawner: kein erreichbarer Spawner gefunden; neuer Versuch in 30s");
+      return;
+    }
+    this.spawner = { mode, deadline: mode === "once" ? now + SPAWNER_ONCE_LIMIT_MS : Infinity, requested: now, releaseTried: false,
+      opened: null, menu: null, previousMenu, next: now + 150, pending: null, misses: 0, lastSell: -Infinity, actions: 0 };
+  }
+
+  private async stopSpawner(message?: string): Promise<void> {
+    const job = this.spawner;
+    this.spawner = null;
+    if (job?.menu) await this.closeOwned(job.menu).catch(() => {});
+    if (message) this.emit({ type: "behavior_log", message });
+  }
+
+  private spawnerEnded(delayMs: number): void {
+    this.spawner = null;
+    this.nextSpawnerAt = this.clock() + delayMs;
+  }
+
+  /** Pure decision for one step on the spawner's first page. */
+  private spawnerAction(inventory: GameInventory, job: SpawnerJob, now: number): SpawnerAction {
+    const drop = new Set(this.cfg.spawner_drop_items ?? []), sell = new Set(this.cfg.spawner_sell_items ?? []);
+    const container = new Set(inventory.containerSlots);
+    const top = inventory.slots.filter(slot => container.has(slot.slot) && slot.count > 0);
+    const label = (slot: GameSlot) => matchText([slot.displayName, ...slot.tooltipLines].join(" "));
+    const sellButton = top.find(slot => !drop.has(slot.itemId) && !sell.has(slot.itemId) && /alles verkaufen|sell all/.test(label(slot)));
+    const pageButton = top.find(slot => !drop.has(slot.itemId) && !sell.has(slot.itemId) && /seite droppen|drop (?:the )?(?:whole |entire )?page/.test(label(slot)));
+    // Storage is every row above the button row (the bottom row of the GUI).
+    const buttons = [sellButton, pageButton].filter((slot): slot is GameSlot => !!slot).map(slot => slot.slot);
+    const firstIndex = inventory.containerSlots[0] ?? 0;
+    const buttonRow = buttons.length ? firstIndex + Math.floor((Math.min(...buttons) - firstIndex) / 9) * 9 : Infinity;
+    const storage = top.filter(slot => slot.slot < buttonRow && !buttons.includes(slot.slot));
+    const dropStacks = storage.filter(slot => drop.has(slot.itemId));
+    const sellStacks = storage.filter(slot => sell.has(slot.itemId));
+    const otherStacks = storage.filter(slot => !drop.has(slot.itemId) && !sell.has(slot.itemId));
+    const player = new Set(inventory.playerSlots);
+    const playerItems = inventory.slots.filter(slot => player.has(slot.slot) && slot.count > 0);
+    // 1. Anything configured as "drop" that is already in the player inventory goes first.
+    const carried = playerItems.find(slot => drop.has(slot.itemId));
+    if (carried) return { kind: "drop_player", slot: carried.slot };
+    // 2. A page full of sell items is cleared first, even while drops keep coming.
+    if (sellButton && sellStacks.length >= SPAWNER_SELL_STACKS && now - job.lastSell >= 3000) return { kind: "sell", slot: sellButton.slot };
+    if (dropStacks.length) {
+      // 3. "Ganze Seite droppen" only when every stack on the page is a drop item.
+      if (pageButton && !sellStacks.length && !otherStacks.length) return { kind: "drop_page", slot: pageButton.slot };
+      // 4. Otherwise click one stack into the inventory; step 1 drops it next.
+      if (playerItems.length < inventory.playerSlots.length) return { kind: "take", slot: dropStacks[0].slot };
+      return { kind: "idle", reason: "Spawner: Inventar ist voll; kann keine Drop-Items aus dem Spawner nehmen" };
+    }
+    // 5. Only sell items left on the page: sell them.
+    if (sellButton && sellStacks.length && !otherStacks.length && now - job.lastSell >= (job.mode === "continuous" ? 10_000 : 3000)) {
+      return { kind: "sell", slot: sellButton.slot };
+    }
+    return { kind: "idle" };
+  }
+
+  private async tickSpawner(now: number): Promise<void> {
+    const job = this.spawner!;
+    if (now < job.next) return;
+    const inventory = await this.game.inventory();
+    if (this.spawner !== job) return;
+    now = this.clock();
+    if (!inventory.containerSlots.length || inventory.menuId === job.previousMenu) {
+      if (job.menu) {
+        // Closed by the server, a teleport or a player: reopen in continuous mode.
+        this.spawnerEnded(3000);
+        if (job.mode === "once") this.emit({ type: "behavior_log", message: "Spawner-Menü wurde geschlossen; Durchlauf beendet" });
         return;
       }
-      task.pending = null;
-    }
-    // Preserve one stack of EACH selected item, rather than one stack across
-    // all item types combined (e.g. both beef and leather).
-    const counts = new Map<string, number>();
-    for (const slot of matching) counts.set(slot.itemId, (counts.get(slot.itemId) ?? 0) + 1);
-    const eligible = this.cfg.spawner_type ? matching.filter(slot => counts.get(slot.itemId)! > 1) : matching;
-    if (this.cfg.spawner_type ? eligible.length === 0 : legacyDone || matching.length === 0) {
-      if (task.phase === "drop" && this.cfg.spawner_type) { task.phase = "sell"; }
-      else { await this.game.close(inventory.menuId); this.foreground = null; this.emit({ type: "behavior_log", message: "Spawner aufgeräumt; Menü geschlossen" }); }
+      if (!job.releaseTried && this.cfg.crouch_enabled && now - job.requested >= 1500) {
+        // The server ignored the sneaking click: lift sneak for this one click only.
+        job.releaseTried = true; job.requested = now;
+        const generation = this.generation;
+        await this.game.openSpawner(true);
+        if (this.spawner === job && generation === this.generation) job.next = this.clock() + 150;
+        return;
+      }
+      if (now - job.requested >= 4000) {
+        this.spawnerEnded(job.mode === "continuous" ? 15_000 : 0);
+        this.spawnerWarning("Spawner: Spawner-Menü hat sich nicht geöffnet", job.mode === "once" ? 0 : 60_000);
+        return;
+      }
+      job.next = now + 100;
       return;
     }
-    if (task.phase === "drop") {
-      task.pending = { fingerprint, slot: { ...eligible[0] }, at: now, confirmed: false };
-      await this.game.click(inventory.menuId, eligible[0].slot, "drop");
-    }
-    else {
-      const configuredStock = [...this.cfg.spawner_drop_items ?? [], ...this.cfg.spawner_sell_items ?? []];
-      const sellButton = stock.find(slot => !configuredStock.includes(slot.itemId) && /verkaufen|sell/i.test([slot.displayName, ...slot.tooltipLines].map(plain).join(" ")));
-      if (sellButton) {
-        task.pending = { fingerprint, at: now, confirmed: false };
-        await this.game.click(inventory.menuId, sellButton.slot, "left");
+    if (job.menu && job.menu !== inventory.menuId) { this.spawnerEnded(3000); return; }
+    if (!job.menu) {
+      job.menu = inventory.menuId; job.opened = now;
+      if (job.mode === "once" || now - this.lastSpawnerOpenLog >= 60_000) {
+        this.lastSpawnerOpenLog = now;
+        this.emit({ type: "behavior_log", message: job.mode === "once" ? "Spawner geöffnet; Durchlauf gestartet" : "Spawner geöffnet; Dauerbetrieb aktiv (/sell pausiert)" });
       }
     }
-    if (task.pending) task.pending.at = this.clock();
-    task.next = this.clock() + 400;
+    if (now >= job.deadline) {
+      await this.game.close(inventory.menuId); this.spawnerEnded(0);
+      this.emit({ type: "behavior_log", message: "Spawner: Durchlauf nach 2 Minuten beendet (Spawner produziert schneller als geleert wird); Menü geschlossen" });
+      return;
+    }
+    const fingerprint = inventory.slots.map(slot => `${slot.slot}:${slot.itemId}:${slot.count}`).join("|");
+    if (job.pending) {
+      if (fingerprint === job.pending.fingerprint) {
+        if (now - job.pending.at < SPAWNER_CONFIRM_MS) { job.next = now + 100; return; }
+        if (++job.misses >= 5) {
+          await this.game.close(inventory.menuId);
+          this.spawnerEnded(job.mode === "continuous" ? 10_000 : 0);
+          this.spawnerWarning("Spawner: Server reagiert nicht auf Klicks; Menü geschlossen" + (job.mode === "continuous" ? ", neuer Versuch in 10s" : ""), job.mode === "once" ? 0 : 60_000);
+          return;
+        }
+      } else job.misses = 0;
+      job.pending = null;
+    }
+    // A freshly opened menu can arrive before its content.
+    if (!inventory.slots.some(slot => inventory.containerSlots.includes(slot.slot)) && now - job.opened! < 1000) { job.next = now + 100; return; }
+    const action = this.spawnerAction(inventory, job, now);
+    if (action.kind === "idle") {
+      if (action.reason) this.spawnerWarning(action.reason);
+      if (job.mode === "once") {
+        await this.game.close(inventory.menuId); this.spawnerEnded(0);
+        this.emit({ type: "behavior_log", message: job.actions ? "Spawner aufgeräumt; Menü geschlossen" : "Spawner: nichts zu tun; Menü geschlossen" });
+      } else job.next = now + 500;
+      return;
+    }
+    if (action.kind === "sell") job.lastSell = now;
+    job.pending = { fingerprint, at: now };
+    job.actions++;
+    await this.game.click(inventory.menuId, action.slot, action.kind === "drop_player" ? "drop" : "left");
+    if (this.spawner !== job) return;
+    job.pending.at = this.clock();
+    job.next = this.clock() + SPAWNER_STEP_MS;
   }
 
   private async closeOwned(menu: string): Promise<void> {

@@ -179,6 +179,9 @@ model MinecraftAccount {
   // two stacks of the item remain.
   spawnerType                String       @default("")
   spawnerActions             String       @default("{}")
+  // "ONCE": one cycle per Clean-Spawner click. "CONTINUOUS": the spawner menu
+  // stays open 24/7 and /sell is paused while it runs.
+  spawnerMode                String       @default("ONCE")
   // Legacy columns retained for existing SQLite databases; scheduling is disabled.
   spawnerClearEnabled        Boolean      @default(false)
   spawnerClearTimes          String       @default("[]")

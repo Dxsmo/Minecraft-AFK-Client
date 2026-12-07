@@ -91,6 +91,8 @@ export interface MinecraftAccount {
   lastSellAt: string | null;
   spawnerType: string;
   spawnerActions: Record<string, SpawnerAction>;
+  /** "ONCE": one cycle per Clean-spawner click; "CONTINUOUS": runs 24/7. */
+  spawnerMode: "ONCE" | "CONTINUOUS";
   dashboardOrder: number;
   status: ClientStatus;
   createdAt: string;
