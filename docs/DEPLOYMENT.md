@@ -74,6 +74,9 @@ the same allowlist. Include only actual trusted origins, without wildcards.
 actual internal proxy addresses where practical. Separately configure Caddy's
 trusted proxies for your Cloudflare/tunnel setup and verify that login limits
 see visitor IPs rather than one shared proxy IP. See [SECURITY.md](SECURITY.md).
+`frontend/Caddyfile` trusts private ranges (the `cloudflared` container) and the
+Cloudflare edge ranges and forwards `Cf-Connecting-Ip` as `X-Forwarded-For`;
+update the ranges there if Cloudflare publishes new ones.
 
 ## 4. Running with Docker Compose
 
