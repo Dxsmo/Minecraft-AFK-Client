@@ -8,7 +8,7 @@ function fakeBot(entities: Record<string, unknown>, block: unknown) {
   const self = { position: new Vec3(0.5, 64, 0.5), eyeHeight: 1.62, yaw: 0, pitch: 0 };
   return {
     entity: self, entities: { 1: self, ...entities }, currentWindow: null, usingHeldItem: false, _client: { state: "play" },
-    blockAtCursor: vi.fn(() => block), canDigBlock: vi.fn(() => true),
+    world: { raycast: vi.fn(() => block) }, look: vi.fn(async () => {}), canDigBlock: vi.fn(() => true),
     attack: vi.fn(), dig: vi.fn(async () => {}), swingArm: vi.fn(), activateBlock: vi.fn(async () => {}), activateItem: vi.fn(),
     setControlState: vi.fn(), stopDigging: vi.fn(), deactivateItem: vi.fn(),
   };
@@ -24,7 +24,7 @@ describe("Mineflayer held mouse button", () => {
     await gateway.held({ auto_button: "left" });
     await gateway.tickButton(1000);
     expect(bot.attack).not.toHaveBeenCalled(); expect(bot.swingArm).not.toHaveBeenCalled();
-    expect(bot.dig).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "stone" }), false, new Vec3(0, 0, 1));
+    expect(bot.dig).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "stone" }), true, new Vec3(0, 0, 1));
   });
 
   it("left click attacks a living mob in front of the block", async () => {

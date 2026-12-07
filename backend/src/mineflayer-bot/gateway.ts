@@ -137,21 +137,44 @@ export class MineflayerGateway implements GameGateway {
       // The ray result carries the looked-at face and hit point. Using them
       // (instead of Mineflayer's default top face) is what makes placing and
       // breaking work on the block the bot is actually looking at.
-      const block = this.bot.blockAtCursor(4.5) as (ReturnType<Bot["blockAt"]> & { face?: number; intersect?: Vec3 }) | null;
+      const block = this.cursorBlock(4.5);
       const face = block ? FACES[block.face ?? 1] ?? FACES[1] : null;
       if (this.cfg.auto_button === "right") {
         if (block && face) {
           const hit = block.intersect ? block.intersect.minus(block.position) : new Vec3(0.5, 0.5, 0.5);
           const cursor = new Vec3(clamp01(hit.x), clamp01(hit.y), clamp01(hit.z));
+          // activateBlock always waits for a smooth head turn to the block
+          // centre, which never completes while Mineflayer physics is idle.
+          // Turn there instantly first so that wait returns at once.
+          await this.faceInstantly(block.position.offset(0.5, 0.5, 0.5));
           await this.bot.activateBlock(block, face, cursor);
         } else if (!this.bot.usingHeldItem) this.bot.activateItem();
       } else {
         const entity = this.attackTarget(block);
         if (entity) { this.bot.attack(entity); this.nextButton = now + 625; }
-        else if (block && face && this.bot.canDigBlock(block)) await this.bot.dig(block, false, face);
+        // forceLook=true turns to the hit face instantly; false would wait for a
+        // smooth head turn that never completes while Mineflayer physics is idle.
+        else if (block && face && this.bot.canDigBlock(block)) await this.bot.dig(block, true, face);
         else this.bot.swingArm("right");
       }
     } finally { this.buttonBusy = false; }
+  }
+
+  private async faceInstantly(point: Vec3): Promise<void> {
+    const entity = this.bot.entity;
+    const delta = point.minus(entity.position.offset(0, (entity as { eyeHeight?: number }).eyeHeight ?? 1.62, 0));
+    await this.bot.look(Math.atan2(-delta.x, -delta.z), Math.atan2(delta.y, Math.sqrt(delta.x * delta.x + delta.z * delta.z)), true);
+  }
+
+  /** The block under the crosshair, with the hit face and point.
+   * Mineflayer's blockAtCursor returns null whenever pitch or yaw is exactly 0
+   * (a bot looking straight ahead) and casts from head height instead of eye
+   * height, so held clicks only swung the arm. */
+  private cursorBlock(maxDistance: number): (NonNullable<ReturnType<Bot["blockAt"]>> & { face?: number; intersect?: Vec3 }) | null {
+    const entity = this.bot.entity;
+    const eye = entity.position.offset(0, (entity as { eyeHeight?: number }).eyeHeight ?? 1.62, 0);
+    const dir = new Vec3(-Math.sin(entity.yaw) * Math.cos(entity.pitch), Math.sin(entity.pitch), -Math.cos(entity.yaw) * Math.cos(entity.pitch)).normalize();
+    return this.bot.world.raycast(eye, dir, maxDistance) as (NonNullable<ReturnType<Bot["blockAt"]>> & { face?: number; intersect?: Vec3 }) | null;
   }
 
   /** Only living mobs. Mineflayer's own entityAtCursor also returns dropped
