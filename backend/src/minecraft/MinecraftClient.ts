@@ -94,6 +94,7 @@ export class MinecraftClient extends EventEmitter {
   private readonly homesCollector = new HomesCollector(homes => this.setHomes(homes));
   private homesFlushTimer: NodeJS.Timeout | null = null;
   private homesQueryTimer: NodeJS.Timeout | null = null;
+  private homesRefreshTimer: NodeJS.Timeout | null = null;
   private homesQueriedGeneration = -1;
 
   constructor(private config: ClientRuntimeConfig) {
@@ -164,8 +165,19 @@ export class MinecraftClient extends EventEmitter {
     this.homesQueryTimer = setTimeout(() => {
       this.homesQueryTimer = null;
       if (generation !== this.connectionGeneration || this.status !== "ONLINE") return;
-      if (this.sendToBot({ type: "query_homes" })) this.emitConsole("SYSTEM", "Homes werden abgefragt: /homes");
+      if (this.sendToBot({ type: "query_homes" })) { this.homesCollector.expect(10_000); this.emitConsole("SYSTEM", "Homes werden abgefragt: /homes"); }
     }, 5000);
+  }
+
+  /** After /sethome or /delhome the list is asked for again once the server answered. */
+  private refreshHomesSoon(): void {
+    const generation = this.connectionGeneration;
+    if (this.homesRefreshTimer) clearTimeout(this.homesRefreshTimer);
+    this.homesRefreshTimer = setTimeout(() => {
+      this.homesRefreshTimer = null;
+      if (generation !== this.connectionGeneration || this.status !== "ONLINE") return;
+      if (this.sendToBot({ type: "query_homes" })) { this.homesCollector.expect(10_000); this.emitConsole("SYSTEM", "Homes werden aktualisiert: /homes"); }
+    }, 1500);
   }
 
   connect(): void {
@@ -227,7 +239,11 @@ export class MinecraftClient extends EventEmitter {
       return undefined;
     }
     const sent = this.sendToBot(command === "/desmo" ? { type: "read_sell_multipliers" } : { type: "chat", text: command });
-    if (sent) return this.emitConsole("USER_COMMAND", command);
+    if (sent) {
+      const event = this.emitConsole("USER_COMMAND", command);
+      if (/^\/(?:sethome|delhome)(?:\s|$)/i.test(command.trim())) this.refreshHomesSoon();
+      return event;
+    }
     this.emitConsole("ERROR", "Command konnte nicht an den Bot übermittelt werden");
     return undefined;
   }
@@ -598,6 +614,8 @@ export class MinecraftClient extends EventEmitter {
     this.connectionGeneration++;
     if (this.homesQueryTimer) clearTimeout(this.homesQueryTimer);
     this.homesQueryTimer = null;
+    if (this.homesRefreshTimer) clearTimeout(this.homesRefreshTimer);
+    this.homesRefreshTimer = null;
     this.clearOnlineWatchdog();
     const child = this.subprocess;
     this.subprocess = null;

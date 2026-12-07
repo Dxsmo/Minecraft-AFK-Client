@@ -19,6 +19,7 @@ export function isHomeName(name: string): boolean { return HOME_NAME.test(name);
 export class HomesCollector {
   private items: string[] | null = null;
   private lastAt = 0;
+  private expectUntil = 0;
 
   constructor(private readonly onHomes: (homes: string[]) => void, private readonly idleMs = 1500, private readonly clock = Date.now) {}
 
@@ -54,10 +55,14 @@ export class HomesCollector {
 
   get collecting(): boolean { return this.items !== null; }
 
+  /** We asked for "/homes" ourselves: an answer without items means "no homes". */
+  expect(ms: number): void { this.expectUntil = this.clock() + ms; }
+
   private finish(): void {
     const items = this.items;
     this.items = null;
-    // A header without any item is ambiguous (e.g. a help line); ignore it.
-    if (items && items.length) this.onHomes(items);
+    // A header without any item is ambiguous (e.g. a help line) unless we
+    // just asked for the list ourselves.
+    if (items && (items.length || this.clock() < this.expectUntil)) this.onHomes(items);
   }
 }

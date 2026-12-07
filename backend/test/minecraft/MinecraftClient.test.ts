@@ -335,6 +335,26 @@ describe("MinecraftClient (isolated engine) state machine", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("asks /homes again after /sethome or /delhome and accepts an empty answer", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      const client = makeClient({ homes: ["s", "farm"] });
+      client.connect();
+      lastChild().send({ type: "spawn" }); await tick();
+      vi.advanceTimersByTime(5000);
+      const queries = () => lastChild().stdin.write.mock.calls.map(([line]) => JSON.parse(String(line))).filter((cmd) => cmd.type === "query_homes");
+      expect(queries()).toHaveLength(1);
+      client.sendCommand("/sethome melon"); client.sendCommand("/delhome farm");
+      vi.advanceTimersByTime(1499); expect(queries()).toHaveLength(1);
+      vi.advanceTimersByTime(1); expect(queries()).toHaveLength(2);
+      client.sendCommand("/home s"); vi.advanceTimersByTime(5000); expect(queries()).toHaveLength(2);
+      lastChild().send({ type: "chat", sender: null, message: "[HugoSMP] Deine Homes:" });
+      for (let i = 0; i < 5; i++) await tick();
+      vi.advanceTimersByTime(1600);
+      expect(client.getStatus().homes).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+
   it.each(["JAVA", "BEDROCK"] as const)("retains the restart sell pause across %s reconnects", async (edition) => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     try {

@@ -246,7 +246,8 @@ See [engine migration](docs/ENGINE-MIGRATION.md) for installation and login cach
   discard stale tasks. Announced restarts pause selling from 10 seconds before
   until **2 minutes after** the restart, including controller reconnects.
 - Quick buttons beside the console (desktop): every connection sends `/homes`
-  once, 5 seconds after joining (without closing an open spawner menu); the
+  once, 5 seconds after joining (without closing an open spawner menu), and
+  again 1.5 seconds after a `/sethome` or `/delhome` from the console; the
   answered homes become buttons that run `/home <name>`. The TPA list stores
   player names per account; each row runs `/tpa` or `/tpahere`, "−" removes it.
 - Manual commands take priority. `/desmo` reads nine `/sellmulti` categories
