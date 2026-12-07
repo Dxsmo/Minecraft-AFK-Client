@@ -8,6 +8,9 @@ import { StatusBadge } from "../components/StatusBadge";
 import { ConsoleView } from "../components/ConsoleView";
 import { EarningsBox } from "../components/EarningsBox";
 import { useCompactLayout } from "../lib/useCompactLayout";
+import { QuickActions } from "../components/QuickActions";
+
+const NO_NAMES: string[] = [];
 const AccountSettingsPanel = lazy(() => import("../components/AccountSettingsPanel").then(module => ({ default: module.AccountSettingsPanel })));
 
 export function AccountDetailPage() {
@@ -56,7 +59,8 @@ export function AccountDetailPage() {
       // Only the user's graph toggle should animate. Initial observations,
       // font/layout corrections and viewport resizes must settle immediately.
       page.dataset.consoleReady = "false";
-      const siblings = Array.from(panel.children).filter(element => element !== output);
+      // The quick-button column sits beside the console, not above it.
+      const siblings = Array.from(panel.children).filter(element => element !== output && !element.classList.contains("quick-actions"));
       const otherHeight = siblings.reduce((total, element) => total + element.getBoundingClientRect().height, 0)
         - (graph?.getBoundingClientRect().height ?? 0);
       const gaps = parseFloat(getComputedStyle(panel).rowGap) * siblings.length;
@@ -82,7 +86,7 @@ export function AccountDetailPage() {
       if (element !== panel) observer.observe(element);
     }
     for (const element of Array.from(panel.children)) {
-      if (element !== output && element !== earnings) observer.observe(element);
+      if (element !== output && element !== earnings && !element.classList.contains("quick-actions")) observer.observe(element);
     }
     for (const element of Array.from(earnings?.children ?? [])) {
       if (element !== graph) observer.observe(element);
@@ -145,30 +149,41 @@ export function AccountDetailPage() {
     }
   }
 
-  async function handleSendCommand(e: React.FormEvent) {
-    e.preventDefault();
-    const text = command.trim();
-    if (!id || !text || sendingCommand) return;
+  /** Sends one slash command and shows it in the console. Used by the input and the quick buttons. */
+  async function submitCommand(text: string): Promise<boolean> {
+    if (!id) return false;
     if (!/^\/[^\s\p{Cc}][^\p{Cc}]*$/u.test(text)) {
       setCommandError("Nur Slash-Befehle mit / am Anfang sind erlaubt.");
-      return;
+      return false;
     }
     const requestAccount = id;
-    setSendingCommand(true);
     setCommandError(null);
     try {
       const result = await api.post<{ accepted?: NonNullable<ConsoleEventMsg["event"]> }>(`/minecraft/accounts/${id}/command`, { command: text });
-      if (accountIdRef.current === requestAccount) {
-        if (result.accepted) acceptCommand(result.accepted);
-        refreshAfterCommand();
-        setConsoleFollowRequest(value => value + 1);
-        setCommand((draft) => draft.trim() === text ? "" : draft);
-        inputRef.current?.focus();
-      }
+      if (accountIdRef.current !== requestAccount) return false;
+      if (result.accepted) acceptCommand(result.accepted);
+      refreshAfterCommand();
+      setConsoleFollowRequest(value => value + 1);
+      return true;
     } catch (err) {
       if (accountIdRef.current === requestAccount) setCommandError(
         err instanceof ApiError ? `Command konnte nicht gesendet werden: ${err.message}` : "Command konnte nicht gesendet werden. Bitte erneut versuchen.",
       );
+      return false;
+    }
+  }
+
+  async function handleSendCommand(e: React.FormEvent) {
+    e.preventDefault();
+    const text = command.trim();
+    if (!id || !text || sendingCommand) return;
+    const requestAccount = id;
+    setSendingCommand(true);
+    try {
+      if (await submitCommand(text) && accountIdRef.current === requestAccount) {
+        setCommand((draft) => draft.trim() === text ? "" : draft);
+        inputRef.current?.focus();
+      }
     } finally {
       if (accountIdRef.current === requestAccount) setSendingCommand(false);
     }
@@ -324,7 +339,11 @@ export function AccountDetailPage() {
 
       {/* Tab content — keyed so it re-mounts and animates on switch. */}
       {tab === "console" && (
-        <div key="console" className="tab-panel account-console-tab">
+        <div key="console" className="tab-panel account-console-tab" data-quick-actions={!compact}>
+          {!compact && id && (
+            <QuickActions accountId={id} homes={status?.homes ?? account.homes ?? NO_NAMES} tpaNames={account.tpaNames ?? NO_NAMES}
+              online={liveStatus === "ONLINE"} onCommand={submitCommand} />
+          )}
           <ConsoleView key={id} followRequest={consoleFollowRequest} logs={logs} className="account-console-output" />
           {historyError && <p className="alert-error">{historyError}</p>}
           <form onSubmit={handleSendCommand} className="account-command flex gap-2">

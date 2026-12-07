@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { isSlashCommand } from "../minecraft/slashCommands.js";
 import { SPAWNER_TYPE_IDS } from "../minecraft/spawners.js";
+import { MAX_TPA_NAMES, TPA_NAME } from "../minecraft/quickActions.js";
 
 /** Per-item spawner handling: what to do with each item type the spawner makes. */
 const spawnerActions = z
@@ -69,6 +70,11 @@ export const updateAccountSchema = z.object({
   spawnerType: z.enum(["", ...SPAWNER_TYPE_IDS] as [string, ...string[]]).optional(),
   spawnerActions: spawnerActions.optional().transform((v) => (v ? JSON.stringify(v) : undefined)),
   spawnerMode: z.enum(["ONCE", "CONTINUOUS"]).optional(),
+});
+
+/** Replaces the TPA quick-button name list of an account. */
+export const tpaNamesSchema = z.object({
+  names: z.array(z.string().regex(TPA_NAME)).max(MAX_TPA_NAMES),
 });
 
 export const assignUsersSchema = z.object({

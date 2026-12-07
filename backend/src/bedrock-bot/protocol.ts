@@ -61,6 +61,8 @@ export type Command =
   | ({ type: "configure" } & BehaviorConfig)
   | { type: "clean_spawner" }
   | { type: "read_sell_multipliers" }
+  /** Sends "/homes" without closing open menus (e.g. a 24/7 spawner GUI). */
+  | { type: "query_homes" }
   | { type: "check_crouch" }
   | { type: "pause_autosell"; autosell_pause_after_ms: number; autosell_resume_after_ms: number }
   | { type: "disconnect" };

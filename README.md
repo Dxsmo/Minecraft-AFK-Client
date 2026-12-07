@@ -245,6 +245,10 @@ See [engine migration](docs/ENGINE-MIGRATION.md) for installation and login cach
   messages count as earnings. Timeouts recover with finite deadlines. World changes
   discard stale tasks. Announced restarts pause selling from 10 seconds before
   until **2 minutes after** the restart, including controller reconnects.
+- Quick buttons beside the console (desktop): every connection sends `/homes`
+  once, 5 seconds after joining (without closing an open spawner menu); the
+  answered homes become buttons that run `/home <name>`. The TPA list stores
+  player names per account; each row runs `/tpa` or `/tpahere`, "−" removes it.
 - Manual commands take priority. `/desmo` reads nine `/sellmulti` categories
   (menu title is not required; small-caps tooltips are understood).
 - Spawner, page 1 only: drop items are clicked into the inventory and dropped
@@ -267,8 +271,7 @@ See [engine migration](docs/ENGINE-MIGRATION.md) for installation and login cach
 ### Feature visibility
 
 Live inventory viewing, moving and dropping remain removed for all roles,
-including their API routes. Balance polling, automatic home queries, home
-shortcuts, auto-home and auto-TPA remain removed. Manually entered commands
+including their API routes. Balance polling, auto-home and auto-TPA remain removed. Manually entered commands
 remain available through the console. Microsoft credentials never appear in
 account API responses.
 

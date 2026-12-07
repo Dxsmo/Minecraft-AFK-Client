@@ -7,6 +7,7 @@ import { invalidateEarningsHistory } from "../accounts/service.js";
 import { createStatusPersistence } from "./statusPersistence.js";
 import { persistSellEarning } from "./earningPersistence.js";
 import { parseSpawnerActions, resolveSpawnerActions } from "./spawners.js";
+import { parseNameList } from "./quickActions.js";
 import type { MinecraftAccount } from "@prisma/client";
 
 export type ConsoleEventListener = (event: ConsoleEvent) => void;
@@ -37,6 +38,7 @@ function toRuntimeConfig(account: MinecraftAccount): ClientRuntimeConfig {
     spawnerDropItems: spawner.dropItems,
     spawnerSellItems: spawner.sellItems,
     spawnerMode: account.spawnerMode === "CONTINUOUS" ? "CONTINUOUS" : "ONCE",
+    homes: parseNameList(account.homesJson),
   };
 }
 
@@ -141,6 +143,12 @@ export class ClientManager {
           logger.error({ err }, "Chat listener threw");
         }
       }
+    });
+    client.on("homes", ({ minecraftAccountId, homes }: { minecraftAccountId: string; homes: string[] }) => {
+      prisma.minecraftAccount.update({ where: { id: minecraftAccountId }, data: { homesJson: JSON.stringify(homes) } })
+        .catch((err) => {
+          if (!err || typeof err !== "object" || !("code" in err) || err.code !== "P2025") logger.error({ err }, "Failed to persist homes");
+        });
     });
     client.on("earning", ({ minecraftAccountId, amount }: { minecraftAccountId: string; amount: number }) => {
       const createdAt = new Date();

@@ -69,6 +69,8 @@ export interface LiveStatus {
   connectedSince?: string;
   msaSignIn?: MsaSignInPrompt;
   authenticated?: boolean;
+  /** Homes from the last "/homes" answer. */
+  homes?: string[];
 }
 
 export interface MinecraftAccount {
@@ -93,6 +95,10 @@ export interface MinecraftAccount {
   spawnerActions: Record<string, SpawnerAction>;
   /** "ONCE": one cycle per Clean-spawner click; "CONTINUOUS": runs 24/7. */
   spawnerMode: "ONCE" | "CONTINUOUS";
+  /** Homes from the last "/homes" answer (quick buttons). */
+  homes: string[];
+  /** Player names for the TPA / TPAHERE quick buttons. */
+  tpaNames: string[];
   dashboardOrder: number;
   status: ClientStatus;
   createdAt: string;

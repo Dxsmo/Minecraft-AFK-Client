@@ -340,6 +340,16 @@ describe("Minecraft automation", () => {
     expect(f.game.sneak).toHaveBeenCalled();
   });
 
+  it("asks /homes without closing a 24/7 spawner menu", async () => {
+    const f = fixture({ ...skeleton, spawner_mode: "continuous" });
+    await f.engine.spawned(); f.advance(3000); await f.engine.tick();
+    f.inventory(spawnerMenu([])); f.advance(400); await f.engine.tick();
+    f.engine.enqueueQuiet("/homes"); f.advance(500); await f.engine.tick();
+    expect(f.game.chat).toHaveBeenCalledExactlyOnceWith("/homes");
+    for (let i = 0; i < 5; i++) { f.advance(500); await f.engine.tick(); }
+    expect(f.game.close).not.toHaveBeenCalled(); expect(f.game.openSpawner).toHaveBeenCalledTimes(1);
+  });
+
   it("lifts sneak for one click only when the sneaking click did not open the spawner", async () => {
     const f = fixture({ crouch_enabled: true, ...skeleton });
     await f.engine.spawned(); f.advance(2000); f.engine.enqueue("clean_spawner"); await f.engine.tick();

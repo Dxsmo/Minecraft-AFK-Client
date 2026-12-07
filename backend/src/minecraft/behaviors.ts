@@ -50,6 +50,8 @@ export class AutomationBehaviors {
   private nextSneak = 0;
   private sneakChecks: number[] = [];
   private commands: Array<{ type: string; text?: string }> = [];
+  /** Informational commands (e.g. "/homes") that never close menus or pause work. */
+  private quietCommands: string[] = [];
   private sell: Sell | null = null;
   private foreground: Foreground | null = null;
   private commandCredits = 3;
@@ -119,6 +121,10 @@ export class AutomationBehaviors {
     this.commands.push({ type, text });
   }
 
+  enqueueQuiet(text: string): void {
+    if (!this.quietCommands.includes(text) && this.quietCommands.length < 8) this.quietCommands.push(text);
+  }
+
   checkSneak(): void { if (this.cfg.crouch_enabled) this.nextSneak = 0; }
 
   onChat(sender: string | null, message: string): void {
@@ -149,7 +155,7 @@ export class AutomationBehaviors {
   needsTick(): boolean {
     if (!this.online) return false;
     const now = this.clock();
-    return !!this.commands.length || !!this.foreground || !!this.sell || !!this.spawner || this.spawnerContinuous
+    return !!this.commands.length || !!this.quietCommands.length || !!this.foreground || !!this.sell || !!this.spawner || this.spawnerContinuous
       || (!!this.cfg.crouch_enabled && (now >= this.nextSneak || (this.sneakChecks[0] ?? Infinity) <= now))
       || (!this.game.nativeAutosell && !!this.cfg.autosell_enabled);
   }
@@ -160,7 +166,7 @@ export class AutomationBehaviors {
   cancelForeground(): void { this.commands.length = 0; this.resetTasks(); this.nextSpawnerAt = this.clock() + 5000; }
 
   dispose(): void {
-    this.online = false; this.resetTasks(); this.commands.length = 0; this.sneakChecks.length = 0;
+    this.online = false; this.resetTasks(); this.commands.length = 0; this.quietCommands.length = 0; this.sneakChecks.length = 0;
   }
 
   async tick(): Promise<void> {
@@ -174,6 +180,12 @@ export class AutomationBehaviors {
       try { await this.game.sneak(); this.nextSneak = now + 30 * 60_000; }
       catch { this.nextSneak = now + 1000; } // Checks are intentionally silent.
 
+    }
+    if (this.quietCommands.length && now >= this.readyAt && this.creditReady(now)) {
+      // Sent alongside whatever runs (an open spawner menu stays open).
+      const text = this.quietCommands.shift()!;
+      try { await this.dispatch(text); this.emit({ type: "behavior_log", message: `Command dispatched: ${text}` }); }
+      catch (error) { this.emit({ type: "warning", message: `Befehl ${text} fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}` }); }
     }
     if (this.commands.length) {
       const command = this.commands[0];

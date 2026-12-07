@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { HomesCollector } from "./homes.js";
 import { EventEmitter } from "node:events";
 import { isSlashCommand, isBlockedAfkCommand, AFK_BLOCK_MESSAGE } from "./slashCommands.js";
 import { parseSellEarning } from "./sellEarnings.js";
@@ -88,16 +89,25 @@ export class MinecraftClient extends EventEmitter {
   private pendingRestartCrouchCheck = false;
   private periodicCrouchTimer: NodeJS.Timeout | null = null;
   private pendingPeriodicCrouchCheck = false;
+  /** Homes from the last "/homes" answer, shown as quick buttons on the website. */
+  private homes: string[];
+  private readonly homesCollector = new HomesCollector(homes => this.setHomes(homes));
+  private homesFlushTimer: NodeJS.Timeout | null = null;
+  private homesQueryTimer: NodeJS.Timeout | null = null;
+  private homesQueriedGeneration = -1;
 
   constructor(private config: ClientRuntimeConfig) {
     super();
     this.log = accountLogger(config.id, config.name);
+    this.homes = [...(config.homes ?? [])];
   }
 
   /** Stops all timers and disconnects; call when the account is removed. */
   dispose(): void {
     if (this.restartCrouchTimer) clearInterval(this.restartCrouchTimer);
     this.restartCrouchTimer = null;
+    if (this.homesFlushTimer) clearTimeout(this.homesFlushTimer);
+    this.homesFlushTimer = null;
     this.disconnect();
   }
 
@@ -132,7 +142,30 @@ export class MinecraftClient extends EventEmitter {
       lastError: this.lastError,
       msaSignIn: this.msaSignIn,
       authenticated: this.authenticated,
+      homes: this.homes,
     };
+  }
+
+  /** A new "/homes" answer replaces the quick-button list and is persisted. */
+  private setHomes(homes: string[]): void {
+    if (homes.length === this.homes.length && homes.every((home, index) => home === this.homes[index])) return;
+    this.homes = homes;
+    this.emit("homes", { minecraftAccountId: this.config.id, homes });
+    this.emitConsole("SYSTEM", homes.length ? `Homes übernommen: ${homes.join(", ")}` : "Keine Homes gesetzt");
+    this.emitStatus();
+  }
+
+  /** Every connection asks for "/homes" once, 5 seconds after joining. */
+  private scheduleHomesQuery(): void {
+    const generation = this.connectionGeneration;
+    if (this.homesQueriedGeneration === generation) return;
+    this.homesQueriedGeneration = generation;
+    if (this.homesQueryTimer) clearTimeout(this.homesQueryTimer);
+    this.homesQueryTimer = setTimeout(() => {
+      this.homesQueryTimer = null;
+      if (generation !== this.connectionGeneration || this.status !== "ONLINE") return;
+      if (this.sendToBot({ type: "query_homes" })) this.emitConsole("SYSTEM", "Homes werden abgefragt: /homes");
+    }, 5000);
   }
 
   connect(): void {
@@ -424,6 +457,7 @@ export class MinecraftClient extends EventEmitter {
         this.lastError = undefined;
         this.setStatus("ONLINE");
         this.emitConsole("SYSTEM", "Spawned into the world");
+        this.scheduleHomesQuery();
         if (this.pendingRestartCrouchCheck && Date.now() <= this.restartCrouchWindowEnd && this.sendRestartCrouchCheck()) {
           this.pendingRestartCrouchCheck = false;
         }
@@ -435,6 +469,11 @@ export class MinecraftClient extends EventEmitter {
         // HugoSMP sends its own announcements through the named chat channel.
         const fromServer = !sender || stripMinecraftFormatting(sender).toLowerCase() === "hugosmp";
         if (fromServer) {
+          this.homesCollector.line(clean);
+          if (this.homesCollector.collecting) {
+            if (this.homesFlushTimer) clearTimeout(this.homesFlushTimer);
+            this.homesFlushTimer = setTimeout(() => { this.homesFlushTimer = null; this.homesCollector.flushIfIdle(); }, 1600);
+          }
           const seconds = parseWorldRestartSeconds(clean);
           if (seconds !== null) {
             this.worldRestartAt = Date.now() + seconds * 1000;
@@ -557,6 +596,8 @@ export class MinecraftClient extends EventEmitter {
 
   private teardownSubprocess(reason: string): void {
     this.connectionGeneration++;
+    if (this.homesQueryTimer) clearTimeout(this.homesQueryTimer);
+    this.homesQueryTimer = null;
     this.clearOnlineWatchdog();
     const child = this.subprocess;
     this.subprocess = null;

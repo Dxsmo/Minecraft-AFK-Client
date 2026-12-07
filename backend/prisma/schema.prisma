@@ -168,8 +168,11 @@ model MinecraftAccount {
   // Legacy stored balance, no longer exposed or refreshed.
   lastBalance                Float?
   lastBalanceAt              DateTime?
-  // Legacy homes cache, unused. No automatic /homes queries are sent.
+  // Homes from the last "/homes" answer (JSON string list). Every connection
+  // asks once, 5 seconds after joining; shown as quick buttons on the website.
   homesJson                  String       @default("[]")
+  // Player names for the TPA / TPAHERE quick buttons (JSON string list).
+  tpaNames                   String       @default("[]")
   // Spawner handling. `spawnerType` selects which mob spawner this account is
   // parked at ("" = unconfigured), which in turn determines the item types the
   // spawner produces. `spawnerActions` maps each of those item ids to what

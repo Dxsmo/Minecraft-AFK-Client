@@ -2,13 +2,15 @@ import { prisma } from "../database/prisma.js";
 import type { CreateAccountInput, UpdateAccountInput } from "./schemas.js";
 import type { SessionContext } from "../auth/session.js";
 import { parseSpawnerActions } from "../minecraft/spawners.js";
+import { parseNameList } from "../minecraft/quickActions.js";
 import { applyAccountOrder, getAccountOrder, updatePreferences } from "../profile/service.js";
 
 /** Decode the remaining JSON settings for API clients. */
-function present<T extends { id: string; image: { revision: string } | null; spawnerActions: string }>(account: T) {
-  const { image, spawnerActions, ...rest } = account;
+function present<T extends { id: string; image: { revision: string } | null; spawnerActions: string; homesJson: string; tpaNames: string }>(account: T) {
+  const { image, spawnerActions, homesJson, tpaNames, ...rest } = account;
   return { ...rest, imageUrl: image ? `/api/minecraft/accounts/${account.id}/image?v=${image.revision}` : null,
-    spawnerActions: parseSpawnerActions(spawnerActions) };
+    spawnerActions: parseSpawnerActions(spawnerActions),
+    homes: parseNameList(homesJson, "home"), tpaNames: parseNameList(tpaNames, "tpa") };
 }
 
 /**
@@ -36,6 +38,8 @@ const publicAccountSelect = {
   spawnerType: true,
   spawnerActions: true,
   spawnerMode: true,
+  homesJson: true,
+  tpaNames: true,
   status: true,
   dashboardOrder: true,
   createdAt: true,
@@ -145,6 +149,13 @@ export async function createAccount(input: CreateAccountInput, creator: SessionC
     return (await getAccountForSession(creator, account.id))!;
   }
   return present(account);
+}
+
+/** Stores the TPA quick-button names (deduplicated, original order). */
+export async function setTpaNames(id: string, names: string[]) {
+  const unique = [...new Set(names)];
+  await prisma.minecraftAccount.update({ where: { id }, data: { tpaNames: JSON.stringify(unique) } });
+  return unique;
 }
 
 export async function updateAccount(id: string, input: UpdateAccountInput) {

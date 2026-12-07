@@ -310,17 +310,29 @@ describe("MinecraftClient (isolated engine) state machine", () => {
   });
 
 
-  it("never automatically queries /homes on joins or /sethome", async () => {
-    const client = makeClient();
-    client.connect();
-    lastChild().send({ type: "spawn" });
-    await tick();
-    client.sendCommand("/sethome farm");
-    lastChild().send({ type: "spawn" });
-    await tick();
-    const commands = lastChild().stdin.write.mock.calls.map(([line]) => JSON.parse(line));
-    expect(commands.filter((cmd) => cmd.type === "chat").map((cmd) => cmd.text)).toEqual(["/sethome farm"]);
-    expect(client.getStatus()).not.toHaveProperty("homes");
+  it("asks /homes once per connection 5 seconds after joining and keeps the answered homes", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      const client = makeClient();
+      const homes = vi.fn(); client.on("homes", homes);
+      client.connect();
+      lastChild().send({ type: "spawn" }); await tick();
+      lastChild().send({ type: "spawn" }); await tick(); // world change: no second query
+      const queries = () => lastChild().stdin.write.mock.calls.map(([line]) => JSON.parse(String(line))).filter((cmd) => cmd.type === "query_homes");
+      vi.advanceTimersByTime(4999); expect(queries()).toHaveLength(0);
+      vi.advanceTimersByTime(1); expect(queries()).toHaveLength(1);
+      vi.advanceTimersByTime(10_000); expect(queries()).toHaveLength(1);
+      for (const message of ["[HugoSMP] Deine Homes:", "– s", "– melon", "– bamb"]) lastChild().send({ type: "chat", sender: null, message });
+      for (let i = 0; i < 5; i++) await tick();
+      vi.advanceTimersByTime(1600);
+      expect(homes).toHaveBeenCalledExactlyOnceWith({ minecraftAccountId: "acc-1", homes: ["s", "melon", "bamb"] });
+      expect(client.getStatus().homes).toEqual(["s", "melon", "bamb"]);
+      // A player cannot fake the list.
+      for (const message of ["Deine Homes:", "– fake"]) lastChild().send({ type: "chat", sender: "Griefer", message });
+      for (let i = 0; i < 5; i++) await tick();
+      vi.advanceTimersByTime(1600);
+      expect(client.getStatus().homes).toEqual(["s", "melon", "bamb"]);
+    } finally { vi.useRealTimers(); }
   });
 
   it.each(["JAVA", "BEDROCK"] as const)("retains the restart sell pause across %s reconnects", async (edition) => {

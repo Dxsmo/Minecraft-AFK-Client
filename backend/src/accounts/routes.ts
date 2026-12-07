@@ -5,6 +5,7 @@ import {
   assignUsersSchema,
   reorderAccountsSchema,
   commandSchema,
+  tpaNamesSchema,
 } from "./schemas.js";
 import * as accountsService from "./service.js";
 import { executeCommand } from "../commands/service.js";
@@ -308,6 +309,29 @@ export default async function accountsRoutes(app: FastifyInstance) {
       await guardedLifecycle(req, reply, (id) => clientManager.cleanSpawner(id), "ACCOUNT_CLEAN_SPAWNER");
     },
   );
+
+  app.put("/api/minecraft/accounts/:id/tpa-names", { preHandler: app.requireCsrf }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = parseOrReject(tpaNamesSchema, req.body, reply);
+    if (!body) return;
+    if (!(await accountsService.canAccessAccount(req.session!, id))) {
+      reply.code(404).send({ error: "Account not found" });
+      return;
+    }
+    const names = await accountsService.setTpaNames(id, body.names).catch(() => null);
+    if (!names) {
+      reply.code(404).send({ error: "Account not found" });
+      return;
+    }
+    await recordAuditLog({
+      userId: req.session!.user.id,
+      action: "ACCOUNT_TPA_NAMES",
+      targetType: "MinecraftAccount",
+      targetId: id,
+      details: { names },
+    });
+    reply.send({ names });
+  });
 
   app.post("/api/minecraft/accounts/:id/command", { preHandler: app.requireCsrf }, async (req, reply) => {
     const { id } = req.params as { id: string };

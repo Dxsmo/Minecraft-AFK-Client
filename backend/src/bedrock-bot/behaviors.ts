@@ -65,6 +65,7 @@ export class BehaviorState {
   private automationReadyAt = Number.POSITIVE_INFINITY;
 
   private manualQueue: ForegroundTask[] = [];
+  private quietCommands: string[] = [];
   private queue: ForegroundTask[] = [];
 
   private sneaking = false;
@@ -174,6 +175,10 @@ export class BehaviorState {
     if (this.queue.some(task => task.kind === "clean_spawner") || this.cleaner.hasForegroundWork || this.cleanerBusy) return;
     this.queue.push({ kind: "clean_spawner" });
   }
+  /** Informational command that must not close menus or pause anything. */
+  enqueueQuietCommand(text: string): void {
+    if (!this.quietCommands.includes(text) && this.quietCommands.length < 8) this.quietCommands.push(text);
+  }
   enqueueSellMultipliers(): void {
     if (this.manualQueue.some(task => task.kind === "sell_multipliers")) return;
     this.manualQueue.push({ kind: "sell_multipliers" });
@@ -205,6 +210,11 @@ export class BehaviorState {
     }
 
     if (this.spawned) this.sender.tickInput();
+    if (this.spawned && now >= this.automationReadyAt && this.quietCommands.length) {
+      const text = this.quietCommands.shift()!;
+      this.sender.command(text);
+      emit({ type: "behavior_log", message: `Command dispatched: ${text}` });
+    }
 
     if (this.spawned && this.manualQueue.length) {
       this.cancelCleaner();

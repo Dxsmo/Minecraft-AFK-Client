@@ -61,6 +61,8 @@ export interface ClientRuntimeConfig {
   spawnerSellItems: string[];
   /** "ONCE": one cycle per Clean-Spawner click; "CONTINUOUS": keep the menu open 24/7. */
   spawnerMode: "ONCE" | "CONTINUOUS";
+  /** Last known homes from "/homes" (persisted in homesJson). */
+  homes?: string[];
 }
 
 /** Microsoft device-code sign-in details, shown live in the account console/UI. */
@@ -83,4 +85,6 @@ export interface ClientStatusSnapshot {
   msaSignIn?: MsaSignInPrompt;
   /** True once the Microsoft profile has been resolved (device-code sign-in completed). */
   authenticated?: boolean;
+  /** Homes from the last "/homes" answer, for the website quick buttons. */
+  homes?: string[];
 }
