@@ -46,7 +46,7 @@ describe("Bedrock automation with the installed wire codec", () => {
   beforeEach(() => { vi.useFakeTimers(); vi.spyOn(process.stdout, "write").mockImplementation(() => true); });
   afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
-  it.each(["1.21.130", "1.26.51"])("drops spawner stacks through an acknowledged current-menu request in %s", version => {
+  it.each(["1.21.130", "1.26.51", "1.26.60"])("drops spawner stacks through an acknowledged current-menu request in %s", version => {
     const { inventory, packets } = setup(version);
     inventory.onOpen({ window_id: "first", window_type: "container" });
     inventory.onContent({ window_id: "first", input: [stack(91), stack(92)] });
@@ -130,7 +130,7 @@ describe("Bedrock automation with the installed wire codec", () => {
     return { ...test, held, registry };
   }
 
-  it.each(["1.21.50", "1.21.130", "1.26.40", "1.26.51"])("holds right use without release and switches exclusively to left in %s", version => {
+  it.each(["1.21.50", "1.21.130", "1.26.40", "1.26.51", "1.26.60"])("holds right use without release and switches exclusively to left in %s", version => {
     const { sender, packets, held } = mouse(version, "right");
     sender.tickInput();
     const use = packets.at(-1)!.params;
@@ -258,7 +258,7 @@ describe("Bedrock automation with the installed wire codec", () => {
     expect(packets.map(packet => packet.name)).toEqual(["player_auth_input", "command_request"]);
   });
 
-  it.each(["1.21.50", "1.21.130", "1.26.40", "1.26.51"])("holds and releases sneak using auth input in %s", version => {
+  it.each(["1.21.50", "1.21.130", "1.26.40", "1.26.51", "1.26.60"])("holds and releases sneak using auth input in %s", version => {
     const { sender, packets } = setup(version);
     sender.setSneak(true);
     for (let i = 0; i < 4; i++) expect(sender.tickInput()).toBe(true);

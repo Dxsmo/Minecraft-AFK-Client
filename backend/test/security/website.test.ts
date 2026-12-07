@@ -96,8 +96,8 @@ it("provides authenticated users with the installed Bedrock version catalogue", 
   const response = await app.inject({ url: "/api/minecraft/versions", headers: headers() });
   expect(response.statusCode).toBe(200);
   const { bedrock } = response.json();
-  expect(bedrock.defaultVersion).toBe("1.26.51");
-  expect(bedrock.versions[0]).toBe("1.26.51");
+  expect(bedrock.defaultVersion).toBe("1.26.60");
+  expect(bedrock.versions[0]).toBe("1.26.60");
   expect(bedrock.versions).toEqual(minecraftVersionCatalog().bedrock.versions);
   expect(response.json().java.versions).toEqual(minecraftVersionCatalog().java.versions);
   expect(bedrock.versions).not.toContain("26.2");

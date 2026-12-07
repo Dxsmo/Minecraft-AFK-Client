@@ -17,9 +17,9 @@ async function connect(requiresPreview: boolean) {
   await new Promise<void>(resolve => socket.close(() => resolve()));
 
   // Exercise real UDP, codec and encrypted login with a portable JS transport.
-  const server = new Server({ host: "127.0.0.1", port, version: "1.26.51", offline: true, raknetBackend: "jsp-raknet" });
-  server.advertisement.protocol = 2225;
-  server.advertisement.version = "26.60";
+  const server = new Server({ host: "127.0.0.1", port, version: "1.26.60", offline: true, raknetBackend: "jsp-raknet" });
+  server.advertisement.protocol = 2250;
+  server.advertisement.version = "26.70";
   const protocols: number[] = [];
   let client: any;
   let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -65,17 +65,17 @@ async function connect(requiresPreview: boolean) {
   }
 }
 
-it("completes encrypted login when a server advertises 2225 but accepts stable 2193", async () => {
+it("completes encrypted login when a server advertises a newer protocol but accepts stable 2225", async () => {
   const result = await connect(false);
-  expect(result.advertisement).toEqual({ protocol: 2225, version: "26.60" });
+  expect(result.advertisement).toEqual({ protocol: 2250, version: "26.70" });
   expect(result.selection.negotiating).toBe(true);
-  expect(result.protocols).toEqual([2193, 2193]); // network settings and login
+  expect(result.protocols).toEqual([2225, 2225]); // network settings and login
   expect(result.outcome).toBe("joined");
 });
 
 it("surfaces the server refusal when it requires the unsupported preview protocol", async () => {
   const result = await connect(true);
-  expect(result.protocols).toEqual([2193]);
+  expect(result.protocols).toEqual([2225]);
   expect(result.outcome).toContain("The server requires a newer Bedrock client/protocol version");
   expect(result.outcome).toContain("failed_client");
 });

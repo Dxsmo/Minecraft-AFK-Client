@@ -76,7 +76,7 @@ export class BehaviorState {
   constructor(config: Config, sender: BotSender) {
     this.sender = sender;
     this.inventory = new BedrockInventory(sender);
-    this.autoButton = new BedrockAutoButton(sender, this.inventory, config.version || "1.26.51");
+    this.autoButton = new BedrockAutoButton(sender, this.inventory, config.version || "1.26.60");
     this.autoButton.configure(config.auto_button);
     sender.mouseInput = () => this.autoButton.tick(Date.now());
     this.pauseAutosell(config.autosell_pause_after_ms ?? 0, config.autosell_resume_after_ms ?? 0);
