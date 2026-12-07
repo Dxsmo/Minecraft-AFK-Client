@@ -310,9 +310,9 @@ export function AccountSettingsPanel({
                   <legend className="label">Ablauf</legend>
                   <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Spawner-Ablauf">
                     {([
-                      ["CONTINUOUS", "Durchgehend aktiv", "Spawner-Menü bleibt 24/7 offen und wird laufend geleert. /sell ist dabei pausiert."],
-                      ["ONCE", "Nur bei Aktivierung starten", "Ein Durchlauf pro Klick auf „Clean spawner“, bis keine Drop-Items mehr auf der Seite sind."],
-                    ] as const).map(([value, label, hint]) => (
+                      ["CONTINUOUS", "Durchgehend aktiv"],
+                      ["ONCE", "Nur bei Aktivierung starten"],
+                    ] as const).map(([value, label]) => (
                       <label key={value} className="cursor-pointer rounded-lg border px-3 py-3 text-sm focus-within:ring-2"
                         style={{ borderColor: spawnerMode === value ? "var(--accent)" : "var(--border)",
                           backgroundColor: spawnerMode === value ? "var(--accent-soft)" : "transparent",
@@ -320,20 +320,10 @@ export function AccountSettingsPanel({
                         <input type="radio" name="spawner-mode" value={value} checked={spawnerMode === value}
                           onChange={() => setSpawnerMode(value)} className="sr-only" />
                         <span className="block font-medium">{label}</span>
-                        <span className="mt-1 block text-xs" style={{ color: "var(--text-subtle)" }}>{hint}</span>
                       </label>
                     ))}
                   </div>
                 </fieldset>
-
-                <p className="text-xs" style={{ color: "var(--text-subtle)" }}>
-                  Wähle den Spawner-Typ, vor dem dieser Account steht, und lege pro Item fest,
-                  was passiert. <b>Droppen</b>: Stacks werden aus dem Spawner ins Inventar geklickt
-                  und weggeworfen (stehen nur Drop-Items auf der Seite, wird „Ganze Seite droppen“
-                  benutzt). <b>Verkaufen</b>: Ab 30 Stacks auf der Seite oder wenn nur noch
-                  Verkaufs-Items übrig sind, wird „Alles verkaufen“ gedrückt. Es wird nur die
-                  erste Seite bearbeitet; Sneaken läuft dabei weiter.
-                </p>
 
                 <div>
                   <label className="label">Spawner-Typ</label>
