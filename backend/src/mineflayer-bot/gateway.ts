@@ -73,7 +73,21 @@ export class MineflayerGateway implements GameGateway {
     const pos = this.bot.entity?.position, eye = this.bot.entity;
     this.report(`Auto-Button (${mode}) Java tut nichts sichtbar: Ziel ${s.target || "keins"}; `
       + (mode === "right" ? `Rechtsklicks ${s.uses}; platzierte Blöcke 0` : `Abbau gestartet ${s.digs} (Abbauzeit laut Bot ${(s.digMs / 1000).toFixed(2)}s, am Boden ${this.bot.entity?.onGround}), fertig gemeldet ${s.done}, vom Server zurückgesetzt ${s.reverted}, Fehler ${s.errors}${s.lastError ? ` (${s.lastError})` : ""}, nur Schwingen ${s.swings}`)
-      + `; Pausen: ${idle || "keine"}; Position ${pos ? [pos.x, pos.y, pos.z].map(n => n.toFixed(1)).join(",") : "?"}, Yaw ${eye?.yaw?.toFixed(2)}, Pitch ${eye?.pitch?.toFixed(2)}`);
+      + `; Pausen: ${idle || "keine"}; Position ${pos ? [pos.x, pos.y, pos.z].map(n => n.toFixed(1)).join(",") : "?"}, Yaw ${eye?.yaw?.toFixed(2)}, Pitch ${eye?.pitch?.toFixed(2)}; ${this.describeWorld()}`);
+  }
+
+  /** Whether Mineflayer has the world around the bot at all. */
+  private describeWorld(): string {
+    try {
+      const entity = this.bot.entity, world = this.bot.world as unknown as { getColumns?(): unknown[]; getColumnAt?(pos: Vec3): unknown };
+      const game = this.bot.game as unknown as { dimension?: string; minY?: number; height?: number };
+      const eye = entity.position.offset(0, (entity as { eyeHeight?: number }).eyeHeight ?? 1.62, 0);
+      const dir = new Vec3(-Math.sin(entity.yaw) * Math.cos(entity.pitch), Math.sin(entity.pitch), -Math.cos(entity.yaw) * Math.cos(entity.pitch));
+      const ray = [1, 2, 3, 4].map(d => this.bot.blockAt(eye.plus(dir.scaled(d)))?.name ?? "null").join("/");
+      return `Welt: Dimension ${game.dimension}, minY ${game.minY}, Höhe ${game.height}, Chunks geladen ${world.getColumns?.().length ?? "?"}, `
+        + `Chunk am Bot ${world.getColumnAt?.(entity.position) ? "ja" : "nein"}, unter den Füßen ${this.bot.blockAt(entity.position.offset(0, -1, 0))?.name ?? "null"}, `
+        + `im Blick 1–4 Blöcke ${ray}, am Boden ${entity.onGround}`;
+    } catch (err) { return `Welt: ${err instanceof Error ? err.message : String(err)}`; }
   }
 
   private identity(window: Window): string {
