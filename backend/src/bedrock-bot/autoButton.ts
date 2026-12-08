@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import type { BotSender, InputFrame, PlayerView } from "./send.js";
 import type { BedrockInventory } from "./inventory.js";
+import { emit } from "./protocol.js";
 
 const require = createRequire(import.meta.url);
 type Vec = { x: number; y: number; z: number };
@@ -102,6 +103,12 @@ export class BedrockAutoButton {
    * chunks; an unsolicited subchunk_request makes it stop processing the
    * session (no command answers, then "RakNet transport closed (reason 22)"). */
   private subchunkRequests = false;
+  /** Why the held button did nothing, reported while it stays idle. */
+  private idleReason = "";
+  private activeAt = 0;
+  private reportedAt = 0;
+  private chunkStats = { received: 0, stored: 0, lastCount: null as unknown, lastLength: 0, lastError: "", lastHead: "" };
+  private hashedIds: unknown = null;
 
   constructor(private sender: BotSender, private inventory: BedrockInventory, private version: string) {}
 
@@ -116,6 +123,7 @@ export class BedrockAutoButton {
     this.flushRelease();
     if (this.mining) this.sender.queueBlockAction({ action: "abort_break", position: this.mining.position, face: this.mining.face });
     this.mode = mode; this.mining = null; this.useUntil = 0; this.useRequested = false;
+    this.activeAt = Date.now(); this.reportedAt = 0;
     if (mode === "off") this.pending.clear();
     else if (!this.registry && this.startGameData) this.initializeRegistry();
   }
@@ -146,6 +154,7 @@ export class BedrockAutoButton {
     this.reset(packet.dimension ?? 0);
     this.subchunkRequests = false;
     this.startGameData = { itemstates: packet.itemstates, block_network_ids_are_hashes: packet.block_network_ids_are_hashes };
+    this.hashedIds = packet.block_network_ids_are_hashes;
     this.registry = undefined; this.Block = undefined;
     if (this.mode !== "off") this.initializeRegistry();
   }
@@ -194,6 +203,9 @@ export class BedrockAutoButton {
     if (!Number.isInteger(packet.x) || !Number.isInteger(packet.z)) return;
     if (packet.dimension != null && packet.dimension !== this.dimension) return;
     const count = packet.sub_chunk_count;
+    this.chunkStats.received++; this.chunkStats.lastCount = count;
+    this.chunkStats.lastLength = Buffer.isBuffer(packet.payload) ? packet.payload.length : -1;
+    if (Buffer.isBuffer(packet.payload)) this.chunkStats.lastHead = packet.payload.subarray(0, 8).toString("hex");
     // -1/-2 (also read as unsigned 0xFFFFFFFF/0xFFFFFFFE): the client must request sections.
     if (count === -1 || count === -2 || count === 0xffffffff || count === 0xfffffffe) { this.subchunkRequests = true; return; }
     if (packet.cache_enabled || !Buffer.isBuffer(packet.payload)) return;
@@ -216,12 +228,16 @@ export class BedrockAutoButton {
         const p = { x: packet.x, y, z: packet.z };
         if (this.nearby(p)) decoded.push([key(p), new Uint32Array()]);
       }
+      this.chunkStats.stored++;
       for (const [id, data] of decoded) {
         this.sections.set(id, data); this.pending.delete(id);
         for (const [blockId, update] of this.airUpdates) if (key(chunk(update.position)) === id) this.airUpdates.delete(blockId);
       }
       for (const [id] of this.sections) { const [x, y, z] = id.split(",").map(Number); if (!this.nearby({ x, y, z })) this.sections.delete(id); }
-    } catch { /* Leave existing authoritative sections unchanged on malformed data. */ }
+    } catch (err) {
+      // Leave existing authoritative sections unchanged on malformed data.
+      this.chunkStats.lastError = err instanceof Error ? err.message : String(err);
+    }
   }
 
   onUpdateBlock(packet: any): void {
@@ -298,10 +314,10 @@ export class BedrockAutoButton {
       const p = { x: Math.floor(o.x + d.x * distance), y: Math.floor(o.y + d.y * distance), z: Math.floor(o.z + d.z * distance) };
       const id = key(p); if (visited.has(id)) continue; visited.add(id);
       const section = this.sections.get(key(chunk(p)));
-      if (!section) return undefined;
+      if (!section) { this.idleReason = `Weltdaten fehlen bei Block ${id} (Abschnitt ${key(chunk(p))})`; return undefined; }
       const runtime = section.length ? section[((p.x & 15) << 8) | ((p.z & 15) << 4) | (p.y & 15)] : this.air;
       const data = this.registry.blocksByRuntimeId[runtime] ?? this.registry.blocksByRuntimeId[runtime | 0];
-      if (!data) return undefined;
+      if (!data) { this.idleReason = `unbekannte Block-ID ${runtime} bei ${id}`; return undefined; }
       const block = this.Block.fromStateId(data.stateId, 0);
       const hits = (block.shapes ?? []).map((s: number[]) => intersect(o, d,
         { x: p.x + s[0], y: p.y + s[1], z: p.z + s[2] }, { x: p.x + s[3], y: p.y + s[4], z: p.z + s[5] }))
@@ -313,13 +329,33 @@ export class BedrockAutoButton {
   }
 
   tick(now: number): InputFrame {
-    if (!this.flushRelease()) return {};
+    this.idleReason = "";
+    const frame = this.input(now);
+    if (this.mode === "off") return frame;
+    if (frame.blockActions?.length || frame.transaction || this.idleReason === "attack") this.activeAt = now;
+    else if (this.idleReason && now - this.activeAt >= 15_000 && now - this.reportedAt >= 60_000) {
+      this.reportedAt = now;
+      emit({ type: "warning", message: `Auto-Button (${this.mode}) tut nichts: ${this.idleReason}; ${this.describe()}` });
+    }
+    return frame;
+  }
+
+  private describe(): string {
+    const view = this.sender.playerView, c = this.chunkStats;
+    const look = view ? `Position ${[view.position.x, view.position.y, view.position.z].map(n => n.toFixed(1)).join(",")}, Blick ${[view.direction.x, view.direction.y, view.direction.z].map(n => n.toFixed(2)).join(",")}` : "Position unbekannt";
+    return `${look}; Dimension ${this.dimension}; Chunks empfangen ${c.received}, gespeichert ${c.stored}, letzte Abschnittszahl ${String(c.lastCount)}, `
+      + `Länge ${c.lastLength}, Anfang ${c.lastHead || "–"}${c.lastError ? `, Fehler: ${c.lastError}` : ""}; Abschnitte ${this.sections.size}; `
+      + `Hash-IDs ${String(this.hashedIds)}; Registry ${this.registry ? "ok" : "fehlt"}`;
+  }
+
+  private input(now: number): InputFrame {
+    if (!this.flushRelease()) { this.idleReason = "Loslassen noch nicht gesendet"; return {}; }
     const view = this.sender.playerView;
-    if (!view || !this.registry) return {};
+    if (!view || !this.registry) { this.idleReason = !view ? "eigene Position unbekannt" : "Block-Registry fehlt"; return {}; }
     if (this.mode === "off") { if (now <= this.worldLookupUntil) this.requestSections(view, now); return {}; }
     this.requestSections(view, now);
     const hand = this.inventory.mouseHand;
-    if (!hand || this.inventory.mouseBlocked) return {};
+    if (!hand || this.inventory.mouseBlocked) { this.idleReason = !hand ? "Item in der Hand unbekannt (Inventar nicht synchronisiert)" : "Menü offen oder Inventar wird synchronisiert"; return {}; }
     const target = this.target(view);
     // Unknown world data cannot safely become a click through a wall.
     if (target === undefined) return {};
@@ -332,6 +368,7 @@ export class BedrockAutoButton {
       .filter(({ hit }) => hit && hit.distance <= 3 && hit.distance < (target?.distance ?? 5))
       .sort((a, b) => a.hit!.distance - b.hit!.distance)[0];
     if (entity) {
+      this.idleReason = "attack";
       if (now >= this.lastAttack && this.sender.packet("inventory_transaction", { transaction: { legacy: { legacy_request_id: 0 }, actions: [], transaction_type: "item_use_on_entity",
         transaction_data: { entity_runtime_id: entity.entity.runtime, action_type: this.mode === "left" ? "attack" : "interact",
           hotbar_slot: hand.slot, held_item: hand.item, player_pos: view.position, click_pos: { x: 0, y: entity.entity.height / 2, z: 0 } } } })) this.lastAttack = now + (this.mode === "left" ? 500 : 200);
@@ -342,7 +379,7 @@ export class BedrockAutoButton {
       return {};
     }
     if (this.mode === "right") {
-      if (this.usingItem || now < this.useUntil) return {};
+      if (this.usingItem || now < this.useUntil) { this.idleReason = "attack"; return {}; }
       const p = target?.position ?? { x: 0, y: 0, z: 0 };
       return { flags: { item_interact: true, start_using_item: !this.useRequested }, transaction: {
         legacy: { legacy_request_id: 0 }, actions: [], data: {
@@ -370,6 +407,7 @@ export class BedrockAutoButton {
       }
       actions.push({ ...action, action: "continue_break" });
     }
+    if (!actions.length) this.idleReason = "kein Block im Blickfeld (Luft bis 5 Blöcke)";
     return actions.length ? { blockActions: actions } : {};
   }
 

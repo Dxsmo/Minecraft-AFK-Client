@@ -153,6 +153,24 @@ describe("Bedrock automation with the installed wire codec", () => {
     expect(test.packets.filter(p => p.params.block_action || p.name === "inventory_transaction")).toHaveLength(0);
   });
 
+  it("reports why a held button stays idle (missing world data) instead of failing silently", async () => {
+    const test = setup("1.26.60");
+    const warnings: string[] = [];
+    const write = vi.spyOn(process.stdout, "write").mockImplementation(((line: string) => { if (String(line).includes("Auto-Button")) warnings.push(String(line)); return true; }) as never);
+    try {
+      test.sender.updatePosition({ x: 0.5, y: 70.5, z: 0.5 }, 0, 0);
+      const registry = require("prismarine-registry")("bedrock_1.26.60");
+      const held = new BedrockAutoButton(test.sender, test.inventory, "1.26.60");
+      held.onStartGame({ itemstates: registry.writeItemStates(), block_network_ids_are_hashes: true, dimension: 0 }); held.configure("left");
+      test.sender.mouseInput = () => held.tick(Date.now());
+      test.inventory.onContent({ window_id: "inventory", input: Array.from({ length: 36 }, empty) });
+      for (let i = 0; i < 400; i++) { vi.advanceTimersByTime(50); test.sender.tickInput(); }
+    } finally { write.mockRestore(); }
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("Weltdaten fehlen");
+    expect(warnings[0]).toContain("Chunks empfangen 0");
+  });
+
   function mouse(version: string, mode: "left" | "right", hashes = false) {
     const test = setup(version);
     test.sender.updatePosition({ x: 0.5, y: 70.5, z: 0.5 }, 0, 0);
