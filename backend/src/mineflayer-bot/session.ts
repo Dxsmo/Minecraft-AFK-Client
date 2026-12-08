@@ -30,6 +30,7 @@ export function startMineflayer(config: Config, emit: BotOutput, ended: (code: n
   };
   const bot = mineflayer.createBot(options as unknown as BotOptions);
   const gateway = new MineflayerGateway(bot);
+  gateway.report = message => emit({ type: "warning", message });
   const behaviors = new AutomationBehaviors(config, gateway, emit);
   behaviors.pause(config.autosell_pause_after_ms ?? 0, config.autosell_resume_after_ms ?? 0);
   let closed = false, spawned = false, busy = false, lastHeartbeat = 0, lastWarning = 0;
@@ -76,7 +77,7 @@ export function startMineflayer(config: Config, emit: BotOutput, ended: (code: n
       if (closed) return;
       // Heartbeats confirm a completed behavior pass, not just a live timer.
       if (Date.now() - lastHeartbeat >= 15_000) { lastHeartbeat = Date.now(); emit({ type: "heartbeat" }); }
-      if (behaviors.ownsInteraction || bot.currentWindow) gateway.suspendButton();
+      if (behaviors.ownsInteraction || bot.currentWindow) gateway.suspendButton(bot.currentWindow ? "Menü offen" : "Befehl/AutoSell/Spawner läuft");
       else void gateway.tickButton().catch(warn);
     })().catch(warn).finally(() => { busy = false; });
   }, 50);

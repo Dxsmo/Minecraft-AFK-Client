@@ -115,6 +115,9 @@ export class BedrockAutoButton {
   private reportedAt = 0;
   private chunkStats = { received: 0, stored: 0, lastCount: null as unknown, lastLength: 0, lastError: "", lastHead: "" };
   private hashedIds: unknown = null;
+  private activity = { start: 0, cont: 0, predict: 0, use: 0, changes: 0 };
+  private activityAt = 0;
+  private lastTarget: { label: string; position: Vec } | null = null;
 
   constructor(private sender: BotSender, private inventory: BedrockInventory, private version: string) {}
 
@@ -129,7 +132,8 @@ export class BedrockAutoButton {
     this.flushRelease();
     if (this.mining) this.sender.queueBlockAction({ action: "abort_break", position: this.mining.position, face: this.mining.face });
     this.mode = mode; this.mining = null; this.useUntil = 0; this.useRequested = false;
-    this.activeAt = Date.now(); this.reportedAt = 0;
+    this.activeAt = Date.now(); this.reportedAt = 0; this.activityAt = Date.now();
+    this.activity = { start: 0, cont: 0, predict: 0, use: 0, changes: 0 };
     if (mode === "off") this.pending.clear();
     else if (!this.registry && this.startGameData) this.initializeRegistry();
   }
@@ -248,6 +252,8 @@ export class BedrockAutoButton {
 
   onUpdateBlock(packet: any): void {
     if (!finite(packet.position) || (packet.layer ?? 0) !== 0) return;
+    const t = this.lastTarget?.position;
+    if (t && Math.abs(packet.position.x - t.x) + Math.abs(packet.position.y - t.y) + Math.abs(packet.position.z - t.z) <= 1) this.activity.changes++;
     const id = key(chunk(packet.position));
     let section = this.sections.get(id);
     if (section && Number.isInteger(packet.block_runtime_id)) {
@@ -338,12 +344,30 @@ export class BedrockAutoButton {
     this.idleReason = "";
     const frame = this.input(now);
     if (this.mode === "off") return frame;
+    for (const action of (frame.blockActions ?? []) as Array<{ action?: string }>) {
+      if (action.action === "start_break") this.activity.start++;
+      else if (action.action === "continue_break") this.activity.cont++;
+      else if (action.action === "predict_break") this.activity.predict++;
+    }
+    if (frame.transaction) this.activity.use++;
+    this.reportActivity(now);
     if (frame.blockActions?.length || frame.transaction || this.idleReason === "attack") this.activeAt = now;
     else if (this.idleReason && now - this.activeAt >= 15_000 && now - this.reportedAt >= 60_000) {
       this.reportedAt = now;
       emit({ type: "warning", message: `Auto-Button (${this.mode}) tut nichts: ${this.idleReason}; ${this.describe()}` });
     }
     return frame;
+  }
+
+  /** Clicks are sent but the server changes nothing: say what was sent. */
+  private reportActivity(now: number): void {
+    if (now - this.activityAt < 60_000) return;
+    const a = this.activity;
+    this.activityAt = now; this.activity = { start: 0, cont: 0, predict: 0, use: 0, changes: 0 };
+    if (a.changes > 0 || a.start + a.cont + a.predict + a.use === 0) return;
+    emit({ type: "warning", message: `Auto-Button (${this.mode}) Bedrock sendet, aber der Server ändert nichts: Ziel ${this.lastTarget?.label ?? "keins (Luft)"}`
+      + `${this.mining ? `, Abbauzeit ${(this.mining.duration / 1000).toFixed(1)}s` : ""}; in 60s gesendet: Abbau-Start ${a.start}, weiter ${a.cont}, fertig ${a.predict}, Rechtsklicks ${a.use}; `
+      + `Blockänderungen am Ziel 0; Hand ${JSON.stringify(this.inventory.mouseHand?.item?.network_id ?? null)}; ${this.describe()}` });
   }
 
   private describe(): string {
@@ -365,6 +389,7 @@ export class BedrockAutoButton {
     const target = this.target(view);
     // Unknown world data cannot safely become a click through a wall.
     if (target === undefined) return {};
+    this.lastTarget = target ? { label: `${target.block.name} bei ${key(target.position)}`, position: target.position } : null;
     // Only living mobs are click targets. Attacking XP orbs, arrows or items
     // (e.g. at a skeleton spawner) makes the Java server kick the player.
     const entity = [...this.entities.values()].filter(entity => ATTACKABLE.has(String(this.registry.entitiesByName?.[entity.kind]?.type ?? "")))
