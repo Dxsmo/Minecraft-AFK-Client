@@ -153,6 +153,24 @@ describe("Bedrock automation with the installed wire codec", () => {
     expect(test.packets.filter(p => p.params.block_action || p.name === "inventory_transaction")).toHaveLength(0);
   });
 
+  it("accepts numbered chunk dimensions after a start_game that names the dimension (26.60)", async () => {
+    const test = setup("1.26.60");
+    test.sender.updatePosition({ x: 0.5, y: 70.5, z: 0.5 }, 0, 0);
+    const registry = require("prismarine-registry")("bedrock_1.26.60");
+    registry.handleStartGame({ itemstates: registry.writeItemStates(), block_network_ids_are_hashes: false });
+    const held = new BedrockAutoButton(test.sender, test.inventory, "1.26.60");
+    held.onStartGame({ itemstates: registry.writeItemStates(), block_network_ids_are_hashes: false, dimension: "overworld" }); held.configure("left");
+    test.sender.mouseInput = () => held.tick(Date.now());
+    test.inventory.onContent({ window_id: "inventory", input: Array.from({ length: 36 }, empty) });
+    for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) {
+      held.onLevelChunk({ x, z, dimension: 0, cache_enabled: false, sub_chunk_count: 3, payload: Buffer.from([9, 0, 252, 9, 0, 253, 9, 0, 254]) });
+    }
+    const stone = Object.entries(registry.blocksByRuntimeId).find(([, b]: any) => b.stateId === registry.blocksByName.stone.defaultState)!;
+    held.onUpdateBlock({ position: { x: 0, y: 70, z: 2 }, block_runtime_id: Number(stone[0]) >>> 0 });
+    test.sender.tickInput();
+    expect(test.packets.at(-1)!.params.block_action).toEqual([expect.objectContaining({ action: "start_break", position: { x: 0, y: 70, z: 2 } })]);
+  });
+
   it("reports why a held button stays idle (missing world data) instead of failing silently", async () => {
     const test = setup("1.26.60");
     const warnings: string[] = [];

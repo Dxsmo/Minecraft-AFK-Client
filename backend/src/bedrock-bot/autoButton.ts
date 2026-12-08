@@ -8,6 +8,12 @@ type Vec = { x: number; y: number; z: number };
 type Mode = "off" | "left" | "right";
 const key = (p: Vec) => `${p.x},${p.y},${p.z}`;
 const chunk = (p: Vec): Vec => ({ x: Math.floor(p.x / 16), y: Math.floor(p.y / 16), z: Math.floor(p.z / 16) });
+/** start_game names the dimension ("overworld"), chunk packets number it (0). */
+export function dimensionId(value: unknown): number {
+  if (typeof value === "number" && Number.isInteger(value)) return value;
+  const name = String(value ?? "").replace(/^minecraft:/, "").toLowerCase();
+  return name === "nether" ? 1 : name === "end" || name === "the_end" ? 2 : 0;
+}
 const finite = (p: any): p is Vec => p && [p.x, p.y, p.z].every(Number.isFinite);
 /** minecraft-data entity categories a left/right click may target. */
 const ATTACKABLE = new Set(["hostile", "mob", "animal", "passive", "ambient", "water_creature"]);
@@ -128,9 +134,9 @@ export class BedrockAutoButton {
     else if (!this.registry && this.startGameData) this.initializeRegistry();
   }
 
-  reset(dimension = this.dimension): void {
+  reset(dimension: unknown = this.dimension): void {
     this.worldGeneration++;
-    this.dimension = dimension; this.sections.clear(); this.pending.clear(); this.entities.clear();
+    this.dimension = dimensionId(dimension); this.sections.clear(); this.pending.clear(); this.entities.clear();
     this.airUpdates.clear();
     this.releasePending = null; this.lastUseHand = null; this.sender.clearMouseActions();
     this.mining = null; this.usingItem = false; this.useUntil = 0; this.useRequested = false;
@@ -183,7 +189,7 @@ export class BedrockAutoButton {
   }
 
   onSubchunk(packet: any): void {
-    if ((this.mode === "off" && Date.now() > this.worldLookupUntil) || !this.registry || packet.cache_enabled || packet.dimension !== this.dimension || !finite(packet.origin)) return;
+    if ((this.mode === "off" && Date.now() > this.worldLookupUntil) || !this.registry || packet.cache_enabled || dimensionId(packet.dimension) !== this.dimension || !finite(packet.origin)) return;
     for (const entry of (packet.entries ?? []).slice(0, 256)) {
       const p = { x: packet.origin.x + entry.dx, y: packet.origin.y + entry.dy, z: packet.origin.z + entry.dz };
       if (!this.nearby(p) || !this.pending.has(key(p))) continue;
@@ -201,7 +207,7 @@ export class BedrockAutoButton {
    * only the sections around the player, also before the user enables input. */
   onLevelChunk(packet: any): void {
     if (!Number.isInteger(packet.x) || !Number.isInteger(packet.z)) return;
-    if (packet.dimension != null && packet.dimension !== this.dimension) return;
+    if (packet.dimension != null && dimensionId(packet.dimension) !== this.dimension) return;
     const count = packet.sub_chunk_count;
     this.chunkStats.received++; this.chunkStats.lastCount = count;
     this.chunkStats.lastLength = Buffer.isBuffer(packet.payload) ? packet.payload.length : -1;
