@@ -1,6 +1,7 @@
 import { isBlockedAfkCommand, AFK_BLOCK_MESSAGE } from "../minecraft/slashCommands.js";
 import { matchText, readMultiplier, tooltipText } from "../minecraft/sellMultipliers.js";
 import { parseSellEarning } from "../minecraft/sellEarnings.js";
+import { getSpawnerType } from "../minecraft/spawners.js";
 
 export type BehaviorConfig = { crouch_enabled?: boolean; auto_button?: "off" | "left" | "right"; autosell_enabled?: boolean;
   autosell_interval_seconds?: number; autosell_command?: string; spawner_type?: string; spawner_drop_items?: string[]; spawner_sell_items?: string[];
@@ -18,14 +19,16 @@ export interface GameGateway {
   click(menu: string, slot: number, action: "transfer" | "drop" | "left"): Promise<void>;
   transferAll?(menu: string): Promise<void>;
   close(menu: string): Promise<void>;
-  /** Right-click the nearest reachable spawner. `releaseSneak` briefly lifts held
-   * sneak for this one click (only used when a sneaking click did not open it). */
-  openSpawner(releaseSneak: boolean): Promise<boolean>;
+  /** Right-click the nearest reachable spawner that is not in `skip` (or
+   * `prefer` when it is reachable) and return its position key "x,y,z", or
+   * null when none was clicked. `releaseSneak` briefly lifts held sneak for
+   * this one click (only used when a sneaking click did not open it). */
+  openSpawner(releaseSneak: boolean, skip?: ReadonlySet<string>, prefer?: string): Promise<string | null>;
 }
 export type BotOutput = (event: Record<string, unknown>) => void;
 type Sell = { requested: number; opened: number | null; menu: string | null; targets: number[] | null; pending: { slot: GameSlot; batch?: GameSlot[]; at: number; confirmed: boolean } | null };
 type Foreground = { kind: "multipliers"; deadline: number; opened: number | null; menu: string | null; previousMenu: string; next: number };
-type SpawnerJob = { mode: "once" | "continuous"; deadline: number; requested: number; releaseTried: boolean; opened: number | null; menu: string | null;
+type SpawnerJob = { mode: "once" | "continuous"; position: string; deadline: number; requested: number; releaseTried: boolean; opened: number | null; menu: string | null;
   previousMenu: string; next: number; pending: { fingerprint: string; at: number } | null; misses: number; lastSell: number; actions: number };
 type SpawnerAction = { kind: "drop_player" | "take" | "drop_page" | "sell"; slot: number } | { kind: "idle"; reason?: string };
 /** Stacks of sell-configured items on the first page that trigger "Alles verkaufen". */
@@ -33,6 +36,8 @@ export const SPAWNER_SELL_STACKS = 30;
 const SPAWNER_STEP_MS = 250;
 const SPAWNER_CONFIRM_MS = 3000;
 const SPAWNER_ONCE_LIMIT_MS = 120_000;
+/** A spawner of another type is skipped this long (or until the type setting changes). */
+const SPAWNER_WRONG_TYPE_MS = 10 * 60_000;
 const plain = (text: string) => tooltipText(text).trim();
 const sellTitle = (text: string) => /^(items verkaufen|sell)$/i.test(plain(text));
 const teleportSuccess = (text: string) => /^(?:<(?:HugoSMP)>|\[HugoSMP\])?\s*(?:Du wurdest zu deinem Home .+ teleportiert!|[^:]+ hat deine Teleportations-Anfrage angenommen!|Du hast die Teleportations-Anfrage von .+ angenommen!)$/i.test(plain(text));
@@ -64,6 +69,8 @@ export class AutomationBehaviors {
   private nextSpawnerAt = 0;
   private spawnerWarnings = new Map<string, number>();
   private lastSpawnerOpenLog = -Infinity;
+  /** Spawners in reach that turned out to be another type: position → skip until. */
+  private wrongSpawners = new Map<string, number>();
 
   constructor(config: BehaviorConfig, private game: GameGateway, private emit: BotOutput, private clock = Date.now) {
     this.cfg = { ...config };
@@ -72,6 +79,7 @@ export class AutomationBehaviors {
   async configure(config: BehaviorConfig): Promise<void> {
     const changed = config.autosell_enabled !== this.cfg.autosell_enabled || config.autosell_interval_seconds !== this.cfg.autosell_interval_seconds || config.autosell_command !== this.cfg.autosell_command;
     const wasContinuous = this.spawnerContinuous;
+    if (config.spawner_type !== this.cfg.spawner_type) this.wrongSpawners.clear();
     this.cfg = { ...config };
     await this.game.held(this.cfg);
     if (!config.autosell_enabled || this.spawnerContinuous) await this.cancelSell();
@@ -420,16 +428,19 @@ export class AutomationBehaviors {
       if (inventory.containerSlots.length) await this.game.close(inventory.menuId);
       previousMenu = inventory.menuId;
     }
-    const opened = await this.game.openSpawner(false);
+    const skip = this.skippedSpawners();
+    const opened = await this.game.openSpawner(false, skip);
     if (generation !== this.generation) return;
     const now = this.clock();
     if (!opened) {
       this.nextSpawnerAt = now + 30_000;
-      if (manual) this.emit({ type: "warning", message: "Spawner: kein erreichbarer Spawner gefunden" });
-      else this.spawnerWarning("Spawner: kein erreichbarer Spawner gefunden; neuer Versuch in 30s");
+      const label = getSpawnerType(this.cfg.spawner_type ?? "")?.label ?? this.cfg.spawner_type;
+      const reason = skip.size ? `kein ${label}-Spawner in Reichweite (${skip.size} andere${skip.size === 1 ? "r" : ""} Spawner geprüft)` : "kein erreichbarer Spawner gefunden";
+      if (manual) this.emit({ type: "warning", message: `Spawner: ${reason}` });
+      else this.spawnerWarning(`Spawner: ${reason}; neuer Versuch in 30s`);
       return;
     }
-    this.spawner = { mode, deadline: mode === "once" ? now + SPAWNER_ONCE_LIMIT_MS : Infinity, requested: now, releaseTried: false,
+    this.spawner = { mode, position: opened, deadline: mode === "once" ? now + SPAWNER_ONCE_LIMIT_MS : Infinity, requested: now, releaseTried: false,
       opened: null, menu: null, previousMenu, next: now + 150, pending: null, misses: 0, lastSell: -Infinity, actions: 0 };
   }
 
@@ -445,19 +456,44 @@ export class AutomationBehaviors {
     this.nextSpawnerAt = this.clock() + delayMs;
   }
 
-  /** Pure decision for one step on the spawner's first page. */
-  private spawnerAction(inventory: GameInventory, job: SpawnerJob, now: number): SpawnerAction {
+  private skippedSpawners(): Set<string> {
+    const now = this.clock();
+    for (const [position, until] of this.wrongSpawners) if (until <= now) this.wrongSpawners.delete(position);
+    return new Set(this.wrongSpawners.keys());
+  }
+
+  /** The first item on the spawner's page that the configured spawner type
+   * never produces, or null. Only judged when the button row was found, so
+   * GUI decoration can never be mistaken for loot. */
+  private foreignSpawnerItem(inventory: GameInventory): string | null {
+    const type = getSpawnerType(this.cfg.spawner_type ?? "");
+    if (!type) return null;
+    const { storage, buttonsFound } = this.spawnerStorage(inventory);
+    if (!buttonsFound) return null;
+    const own = new Set(type.items.map(item => item.id));
+    return storage.find(slot => !own.has(slot.itemId))?.itemId ?? null;
+  }
+
+  /** Loot slots of the spawner page: every row above its button row. */
+  private spawnerStorage(inventory: GameInventory) {
     const drop = new Set(this.cfg.spawner_drop_items ?? []), sell = new Set(this.cfg.spawner_sell_items ?? []);
     const container = new Set(inventory.containerSlots);
     const top = inventory.slots.filter(slot => container.has(slot.slot) && slot.count > 0);
     const label = (slot: GameSlot) => matchText([slot.displayName, ...slot.tooltipLines].join(" "));
     const sellButton = top.find(slot => !drop.has(slot.itemId) && !sell.has(slot.itemId) && /alles verkaufen|sell all/.test(label(slot)));
     const pageButton = top.find(slot => !drop.has(slot.itemId) && !sell.has(slot.itemId) && /seite droppen|drop (?:the )?(?:whole |entire )?page/.test(label(slot)));
-    // Storage is every row above the button row (the bottom row of the GUI).
     const buttons = [sellButton, pageButton].filter((slot): slot is GameSlot => !!slot).map(slot => slot.slot);
     const firstIndex = inventory.containerSlots[0] ?? 0;
     const buttonRow = buttons.length ? firstIndex + Math.floor((Math.min(...buttons) - firstIndex) / 9) * 9 : Infinity;
     const storage = top.filter(slot => slot.slot < buttonRow && !buttons.includes(slot.slot));
+    return { top, sellButton, pageButton, storage, buttonsFound: buttons.length > 0 };
+  }
+
+  /** Pure decision for one step on the spawner's first page. */
+  private spawnerAction(inventory: GameInventory, job: SpawnerJob, now: number): SpawnerAction {
+    const drop = new Set(this.cfg.spawner_drop_items ?? []), sell = new Set(this.cfg.spawner_sell_items ?? []);
+    // Storage is every row above the button row (the bottom row of the GUI).
+    const { sellButton, pageButton, storage } = this.spawnerStorage(inventory);
     const dropStacks = storage.filter(slot => drop.has(slot.itemId));
     const sellStacks = storage.filter(slot => sell.has(slot.itemId));
     const otherStacks = storage.filter(slot => !drop.has(slot.itemId) && !sell.has(slot.itemId));
@@ -499,7 +535,7 @@ export class AutomationBehaviors {
         // The server ignored the sneaking click: lift sneak for this one click only.
         job.releaseTried = true; job.requested = now;
         const generation = this.generation;
-        await this.game.openSpawner(true);
+        await this.game.openSpawner(true, undefined, job.position);
         if (this.spawner === job && generation === this.generation) job.next = this.clock() + 150;
         return;
       }
@@ -539,6 +575,18 @@ export class AutomationBehaviors {
     }
     // A freshly opened menu can arrive before its content.
     if (!inventory.slots.some(slot => inventory.containerSlots.includes(slot.slot)) && now - job.opened! < 1000) { job.next = now + 100; return; }
+    const foreign = this.foreignSpawnerItem(inventory);
+    if (foreign) {
+      // Another spawner type (e.g. raw beef in a skeleton setup): close it,
+      // remember it and open the next spawner in reach instead.
+      this.wrongSpawners.set(job.position, now + SPAWNER_WRONG_TYPE_MS);
+      await this.game.close(inventory.menuId);
+      this.spawner = null;
+      const label = getSpawnerType(this.cfg.spawner_type ?? "")?.label ?? this.cfg.spawner_type;
+      this.emit({ type: "behavior_log", message: `Spawner bei ${job.position} ist kein ${label}-Spawner (enthält ${foreign.replace(/^minecraft:/, "")}); suche einen anderen` });
+      await this.startSpawner(job.mode, undefined, false);
+      return;
+    }
     const action = this.spawnerAction(inventory, job, now);
     if (action.kind === "idle") {
       if (action.reason) this.spawnerWarning(action.reason);

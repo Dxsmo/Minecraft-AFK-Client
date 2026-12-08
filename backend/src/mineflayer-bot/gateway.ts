@@ -118,16 +118,20 @@ export class MineflayerGateway implements GameGateway {
     }
   }
 
-  async openSpawner(releaseSneak: boolean): Promise<boolean> {
-    const block = this.bot.findBlock({ matching: b => /^(?:mob_)?spawner$/.test(b.name), maxDistance: 4 });
-    if (!block) return false;
+  async openSpawner(releaseSneak: boolean, skip?: ReadonlySet<string>, prefer?: string): Promise<string | null> {
+    const key = (p: Vec3) => `${p.x},${p.y},${p.z}`;
+    // Nearest first; spawners of another type (skip) are passed over.
+    const positions = this.bot.findBlocks({ matching: b => /^(?:mob_)?spawner$/.test(b.name), maxDistance: 4, count: 32 });
+    const position = positions.find(p => key(p) === prefer) ?? positions.find(p => !skip?.has(key(p)));
+    const block = position ? this.bot.blockAt(position) : null;
+    if (!block) return null;
     // Held sneak stays on by default. Only when a sneaking click was ignored
     // is it lifted for this single click and reasserted right after it.
     const release = releaseSneak && !!this.cfg.crouch_enabled;
     if (release) this.bot.setControlState("sneak", false);
     try { await this.bot.lookAt(block.position.offset(0.5, 0.5, 0.5), true); await this.bot.activateBlock(block); }
     finally { if (release) await this.sneak(); }
-    return true;
+    return key(block.position);
   }
 
   /** Vanilla-like repeat intervals; no overlapping digs/use operations and no

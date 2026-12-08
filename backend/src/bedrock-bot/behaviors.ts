@@ -98,7 +98,7 @@ export class BehaviorState {
       close: async menu => this.inventory.closeMenu(menu),
       // Held sneak keeps running in onTick; it is lifted for one click only
       // when the server ignored a sneaking click.
-      openSpawner: async releaseSneak => this.autoButton.openNearestSpawner(releaseSneak && !!this.cfg.crouch_enabled),
+      openSpawner: async (releaseSneak, skip, prefer) => this.autoButton.openNearestSpawner(releaseSneak && !!this.cfg.crouch_enabled, skip, prefer),
     }, event => emit(event as OutEvent));
   }
 

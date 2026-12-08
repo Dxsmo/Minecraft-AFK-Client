@@ -61,4 +61,18 @@ describe("Mineflayer held mouse button", () => {
     expect(write).toHaveBeenCalledWith("block_place", expect.objectContaining({ location: new Vec3(0, 65, -3), direction: 3, hand: 0, insideBlock: false }));
     expect(write.mock.calls[0][1].cursorZ).toBeCloseTo(1);
   });
+
+  it("opens the nearest spawner that is not of another type, or the one being retried", async () => {
+    const a = { name: "spawner", position: new Vec3(1, 64, 0) }, b = { name: "spawner", position: new Vec3(3, 64, 0) };
+    const bot = Object.assign(fakeBot({}, null), {
+      findBlocks: vi.fn(() => [a.position, b.position]), blockAt: vi.fn((p: Vec3) => [a, b].find(x => x.position.equals(p)) ?? null),
+      lookAt: vi.fn(async () => {}),
+    });
+    const gateway = new MineflayerGateway(bot as unknown as Bot);
+    expect(await gateway.openSpawner(false)).toBe("1,64,0");
+    expect(await gateway.openSpawner(false, new Set(["1,64,0"]))).toBe("3,64,0");
+    expect(await gateway.openSpawner(false, new Set(["1,64,0"]), "1,64,0")).toBe("1,64,0");
+    expect(await gateway.openSpawner(false, new Set(["1,64,0", "3,64,0"]))).toBeNull();
+    expect(bot.activateBlock).toHaveBeenCalledTimes(3);
+  });
 });

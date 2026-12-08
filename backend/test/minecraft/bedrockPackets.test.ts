@@ -104,10 +104,21 @@ describe("Bedrock automation with the installed wire codec", () => {
     held.configure("off");
     const opened = held.openNearestSpawner(true);
     // Required section is already present; this is an actual encoded click.
-    expect(await opened).toBe(true);
+    expect(await opened).toBe("0,70,2");
     expect(packets.findLast(packet => packet.name === "inventory_transaction")!.params.transaction.transaction_data)
       .toMatchObject({ action_type: "click_block", block_position: { x: 0, y: 70, z: 2 } });
     sender.tickInput(); expect(inputFlag(packets.at(-1)!.params, "sneak_down")).toBe(true);
+  });
+
+  it("passes over spawners of another type (skip) and prefers the one being retried", async () => {
+    const { held, registry } = mouse("1.26.51", "right");
+    const spawner = Object.entries(registry.blocksByRuntimeId).find(([, b]: any) => b.stateId === registry.blocksByName.mob_spawner.defaultState)!;
+    held.onUpdateBlock({ position: { x: 0, y: 70, z: 2 }, block_runtime_id: Number(spawner[0]) >>> 0 });
+    held.onUpdateBlock({ position: { x: 3, y: 70, z: 0 }, block_runtime_id: Number(spawner[0]) >>> 0 });
+    held.configure("off");
+    expect(await held.openNearestSpawner(false)).toBe("0,70,2");
+    expect(await held.openNearestSpawner(false, new Set(["0,70,2"]))).toBe("3,70,0");
+    expect(await held.openNearestSpawner(false, new Set(["0,70,2"]), "0,70,2")).toBe("0,70,2");
   });
 
   it("never sends sub-chunk requests to a server that sends complete chunks (Geyser), also during spawner lookups", async () => {
@@ -127,7 +138,7 @@ describe("Bedrock automation with the installed wire codec", () => {
     for (let i = 0; i < 5; i++) test.sender.tickInput();
     const lookup = held.openNearestSpawner(false);
     for (let i = 0; i < 30; i++) { await vi.advanceTimersByTimeAsync(100); test.sender.tickInput(); }
-    expect(await lookup).toBe(false);
+    expect(await lookup).toBeNull();
     expect(test.packets.filter(p => p.name === "subchunk_request")).toHaveLength(0);
     // Sections above the chunk's last section count as air, so the held
     // button still works (looking into air: no block action is invented).
@@ -147,7 +158,7 @@ describe("Bedrock automation with the installed wire codec", () => {
     for (let i = 0; i < 60; i++) { await vi.advanceTimersByTimeAsync(50); test.sender.tickInput(); }
     const lookup = held.openNearestSpawner(true);
     for (let i = 0; i < 30; i++) { await vi.advanceTimersByTimeAsync(100); test.sender.tickInput(); }
-    expect(await lookup).toBe(false);
+    expect(await lookup).toBeNull();
     expect(test.packets.filter(p => p.name === "subchunk_request")).toHaveLength(0);
     // Nothing is known about the world: no click is invented.
     expect(test.packets.filter(p => p.params.block_action || p.name === "inventory_transaction")).toHaveLength(0);

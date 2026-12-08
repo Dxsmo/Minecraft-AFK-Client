@@ -461,14 +461,14 @@ export class BedrockAutoButton {
 
   /** Find a real, unobstructed spawner within reach; never walk or click
    * unknown blocks. Missing world sections get one bounded acquisition window. */
-  async openNearestSpawner(crouch: boolean): Promise<boolean> {
+  async openNearestSpawner(crouch: boolean, skip?: ReadonlySet<string>, prefer?: string): Promise<string | null> {
     if (!this.registry && this.startGameData) this.initializeRegistry();
-    if (!this.registry) return false;
+    if (!this.registry) return null;
     const generation = this.worldGeneration;
     this.worldLookupUntil = Date.now() + 2500;
     while (Date.now() < this.worldLookupUntil && generation === this.worldGeneration) {
       const view = this.sender.playerView, hand = this.inventory.mouseHand;
-      if (!view || !hand) return false;
+      if (!view || !hand) return null;
       this.requestSections(view, Date.now());
       const candidates: Array<{ position: Vec; distance: number }> = [];
       for (let x = -4; x <= 4; x++) for (let y = -4; y <= 4; y++) for (let z = -4; z <= 4; z++) {
@@ -481,7 +481,10 @@ export class BedrockAutoButton {
         const distance = Math.hypot(position.x + 0.5 - view.position.x, position.y + 0.5 - view.position.y, position.z + 0.5 - view.position.z);
         if (/^(?:mob_)?spawner$/.test(name ?? "") && distance <= 4.5) candidates.push({ position, distance });
       }
-      for (const candidate of candidates.sort((a, b) => a.distance - b.distance)) {
+      // Nearest first, a preferred one (retry) before all; other types (skip) never.
+      const ordered = candidates.filter(c => key(c.position) === prefer || !skip?.has(key(c.position)))
+        .sort((a, b) => Number(key(b.position) === prefer) - Number(key(a.position) === prefer) || a.distance - b.distance);
+      for (const candidate of ordered) {
         const p = candidate.position, distance = candidate.distance;
         const direction = { x: (p.x + 0.5 - view.position.x) / distance, y: (p.y + 0.5 - view.position.y) / distance, z: (p.z + 0.5 - view.position.z) / distance };
         const target = this.target({ position: view.position, direction });
@@ -492,11 +495,11 @@ export class BedrockAutoButton {
             transaction_data: { action_type: "click_block", trigger_type: "player_input", block_position: p, face: target.face,
               hotbar_slot: hand.slot, hand: "main_hand", held_item: hand.item, player_pos: view.position,
               click_pos: { x: target.point.x - p.x, y: target.point.y - p.y, z: target.point.z - p.z },
-              block_runtime_id: target.runtime, client_prediction: "failure", client_cooldown_state: "off" } } });
+              block_runtime_id: target.runtime, client_prediction: "failure", client_cooldown_state: "off" } } }) ? key(p) : null;
         } finally { if (crouch) this.sender.setSneak(true, true); }
       }
       await new Promise(resolve => setTimeout(resolve, 100));
     }
-    return false;
+    return null;
   }
 }

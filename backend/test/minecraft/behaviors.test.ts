@@ -7,7 +7,7 @@ function fixture(config: BehaviorConfig = {}) {
   let inventory: GameInventory = { menuId: "player", title: "Inventory", containerSlots: [], playerSlots: [9, 10], slots: [] };
   const emit = vi.fn();
   const game: GameGateway = { held: vi.fn(async () => {}), sneak: vi.fn(async () => {}), chat: vi.fn(async () => {}),
-    inventory: vi.fn(async () => structuredClone(inventory)), click: vi.fn(async () => {}), close: vi.fn(async () => {}), openSpawner: vi.fn(async () => true) };
+    inventory: vi.fn(async () => structuredClone(inventory)), click: vi.fn(async () => {}), close: vi.fn(async () => {}), openSpawner: vi.fn(async (): Promise<string | null> => "1,2,3") };
   const engine = new AutomationBehaviors(config, game, emit, () => now);
   return { engine, game, emit, advance: (ms: number) => { now += ms; }, inventory: (next: Partial<GameInventory>) => { inventory = { ...inventory, ...next }; },
     sellMenu: (id = "sell-1") => { inventory = { menuId: id, title: "§aItems verkaufen", containerSlots: [0, 1], playerSlots: [2, 3], slots: [slot(2)] }; } };
@@ -279,7 +279,7 @@ describe("Minecraft automation", () => {
     const f = fixture({ crouch_enabled: true, ...skeleton });
     await f.engine.spawned(); f.advance(2000); f.engine.enqueue("clean_spawner"); await f.engine.tick();
     // Held sneak is kept for the first click.
-    expect(f.game.openSpawner).toHaveBeenCalledExactlyOnceWith(false);
+    expect(f.game.openSpawner).toHaveBeenCalledExactlyOnceWith(false, new Set());
     f.inventory(spawnerMenu([slot(0, "minecraft:bone"), slot(1, "minecraft:bone"), slot(2, "minecraft:arrow")])); f.advance(400); await f.engine.tick();
     expect(f.game.click).toHaveBeenLastCalledWith("spawner", 0, "left");
     f.inventory(spawnerMenu([slot(1, "minecraft:bone"), slot(2, "minecraft:arrow")], [slot(45, "minecraft:bone")])); f.advance(300); await f.engine.tick();
@@ -305,6 +305,41 @@ describe("Minecraft automation", () => {
     expect(f.game.click).toHaveBeenCalledTimes(1); expect(f.game.close).toHaveBeenCalledExactlyOnceWith("spawner");
   });
 
+  it("closes a spawner of another type (raw beef in a skeleton setup) and opens the next one in reach", async () => {
+    const f = fixture(skeleton);
+    vi.mocked(f.game.openSpawner).mockResolvedValueOnce("1,2,3").mockResolvedValueOnce("4,5,6");
+    vi.mocked(f.game.close).mockImplementation(async () => { f.inventory({ menuId: "player", containerSlots: [], slots: [] }); });
+    await f.engine.spawned(); f.advance(2000); f.engine.enqueue("clean_spawner"); await f.engine.tick();
+    f.inventory(spawnerMenu([slot(0, "minecraft:beef"), slot(1, "minecraft:bone")])); f.advance(400); await f.engine.tick();
+    expect(f.game.click).not.toHaveBeenCalled();
+    expect(f.game.close).toHaveBeenCalledWith("spawner");
+    expect(f.emit).toHaveBeenCalledWith({ type: "behavior_log", message: "Spawner bei 1,2,3 ist kein Skeleton-Spawner (enthält beef); suche einen anderen" });
+    // The next spawner is searched with the wrong one skipped, and gets cleaned.
+    expect(f.game.openSpawner).toHaveBeenLastCalledWith(false, new Set(["1,2,3"]));
+    f.inventory(spawnerMenu([slot(0, "minecraft:bone"), slot(1, "minecraft:arrow")], [], "spawner-2")); f.advance(400); await f.engine.tick();
+    expect(f.game.click).toHaveBeenLastCalledWith("spawner-2", 0, "left");
+  });
+
+  it("reports when no spawner of the chosen type is in reach and retries later in continuous mode", async () => {
+    const f = fixture({ ...skeleton, spawner_mode: "continuous" });
+    vi.mocked(f.game.openSpawner).mockResolvedValueOnce("1,2,3").mockResolvedValue(null);
+    vi.mocked(f.game.close).mockImplementation(async () => { f.inventory({ menuId: "player", containerSlots: [], slots: [] }); });
+    await f.engine.spawned(); f.advance(3000); await f.engine.tick();
+    f.inventory(spawnerMenu([slot(0, "minecraft:gunpowder")])); f.advance(400); await f.engine.tick();
+    expect(f.emit).toHaveBeenCalledWith({ type: "warning", message: "Spawner: kein Skeleton-Spawner in Reichweite (1 anderer Spawner geprüft); neuer Versuch in 30s" });
+    const calls = vi.mocked(f.game.openSpawner).mock.calls.length;
+    f.advance(29_000); await f.engine.tick(); expect(f.game.openSpawner).toHaveBeenCalledTimes(calls);
+    f.advance(1_500); await f.engine.tick(); expect(f.game.openSpawner).toHaveBeenCalledTimes(calls + 1);
+    expect(f.game.openSpawner).toHaveBeenLastCalledWith(false, new Set(["1,2,3"]));
+  });
+
+  it("never judges a spawner GUI without its button row (decoration is not loot)", async () => {
+    const f = fixture(skeleton);
+    await f.engine.spawned(); f.advance(2000); f.engine.enqueue("clean_spawner"); await f.engine.tick();
+    f.inventory({ menuId: "spawner", title: "Spawner", containerSlots: [0, 1, 2], playerSlots: [3], slots: [slot(0, "minecraft:gray_stained_glass_pane", 1)] }); f.advance(400); await f.engine.tick();
+    expect(f.emit).not.toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("kein Skeleton-Spawner") }));
+  });
+
   it("sells first once 30 arrow stacks fill the page, even while bones keep coming", async () => {
     const f = fixture(skeleton);
     await f.engine.spawned(); f.advance(2000); f.engine.enqueue("clean_spawner"); await f.engine.tick();
@@ -325,7 +360,7 @@ describe("Minecraft automation", () => {
   it("runs 24/7 in continuous mode: opens by itself, keeps the menu open, pauses /sell and reopens after a close", async () => {
     const f = fixture({ ...skeleton, spawner_mode: "continuous", autosell_enabled: true, autosell_interval_seconds: 1, crouch_enabled: true });
     await f.engine.spawned(); f.advance(3000); await f.engine.tick();
-    expect(f.game.openSpawner).toHaveBeenCalledExactlyOnceWith(false);
+    expect(f.game.openSpawner).toHaveBeenCalledExactlyOnceWith(false, new Set());
     f.inventory(spawnerMenu([])); f.advance(400); await f.engine.tick();
     for (let i = 0; i < 20; i++) { f.advance(500); await f.engine.tick(); }
     expect(f.game.close).not.toHaveBeenCalled(); expect(f.game.chat).not.toHaveBeenCalled();
@@ -354,7 +389,7 @@ describe("Minecraft automation", () => {
     const f = fixture({ crouch_enabled: true, ...skeleton });
     await f.engine.spawned(); f.advance(2000); f.engine.enqueue("clean_spawner"); await f.engine.tick();
     f.advance(1400); await f.engine.tick(); expect(f.game.openSpawner).toHaveBeenCalledTimes(1);
-    f.advance(200); await f.engine.tick(); expect(f.game.openSpawner).toHaveBeenLastCalledWith(true);
+    f.advance(200); await f.engine.tick(); expect(f.game.openSpawner).toHaveBeenLastCalledWith(true, undefined, "1,2,3");
     f.inventory(spawnerMenu([])); f.advance(200); await f.engine.tick();
     expect(f.game.close).toHaveBeenCalledExactlyOnceWith("spawner");
   });
@@ -395,7 +430,7 @@ describe("Minecraft automation", () => {
 
   it("does not restore a spawner job after a world transition during the interaction RPC", async () => {
     const f = fixture({ spawner_type: "cow", spawner_drop_items: ["minecraft:beef"] }); await f.engine.spawned();
-    vi.mocked(f.game.openSpawner).mockImplementationOnce(async () => { f.engine.transition(); return true; });
+    vi.mocked(f.game.openSpawner).mockImplementationOnce(async () => { f.engine.transition(); return "1,2,3"; });
     f.engine.enqueue("clean_spawner"); await f.engine.tick();
     f.inventory({ menuId: "foreign", containerSlots: [0, 1], slots: [slot(0, "minecraft:beef"), slot(1, "minecraft:beef")] });
     f.advance(2500); await f.engine.tick(); expect(f.game.click).not.toHaveBeenCalled();
