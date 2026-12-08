@@ -110,6 +110,31 @@ describe("Bedrock automation with the installed wire codec", () => {
     sender.tickInput(); expect(inputFlag(packets.at(-1)!.params, "sneak_down")).toBe(true);
   });
 
+  it("never sends sub-chunk requests to a server that sends complete chunks (Geyser), also during spawner lookups", async () => {
+    const test = setup("1.26.60");
+    test.sender.updatePosition({ x: 0.5, y: 70.5, z: 0.5 }, 0, 0);
+    const registry = require("prismarine-registry")("bedrock_1.26.60");
+    const start = { itemstates: registry.writeItemStates(), block_network_ids_are_hashes: false, dimension: 0 };
+    registry.handleStartGame(start);
+    const held = new BedrockAutoButton(test.sender, test.inventory, "1.26.60");
+    held.onStartGame(start); held.configure("left");
+    test.sender.mouseInput = () => held.tick(Date.now());
+    test.inventory.onContent({ window_id: "inventory", input: Array.from({ length: 36 }, empty) });
+    // Complete chunks with 3 all-air sections (y -4..-2) around the player.
+    for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) {
+      held.onLevelChunk({ x, z, dimension: 0, cache_enabled: false, sub_chunk_count: 3, payload: Buffer.from([9, 0, 252, 9, 0, 253, 9, 0, 254]) });
+    }
+    for (let i = 0; i < 5; i++) test.sender.tickInput();
+    const lookup = held.openNearestSpawner(false);
+    for (let i = 0; i < 30; i++) { await vi.advanceTimersByTimeAsync(100); test.sender.tickInput(); }
+    expect(await lookup).toBe(false);
+    expect(test.packets.filter(p => p.name === "subchunk_request")).toHaveLength(0);
+    // Sections above the chunk's last section count as air, so the held
+    // button still works (looking into air: no block action is invented).
+    test.sender.tickInput();
+    expect(test.packets.at(-1)!.params.block_action).toBeUndefined();
+  });
+
   function mouse(version: string, mode: "left" | "right", hashes = false) {
     const test = setup(version);
     test.sender.updatePosition({ x: 0.5, y: 70.5, z: 0.5 }, 0, 0);

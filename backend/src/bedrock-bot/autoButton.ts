@@ -97,6 +97,10 @@ export class BedrockAutoButton {
   private lastAttack = 0;
   private worldLookupUntil = 0;
   private worldGeneration = 0;
+  /** The server sends complete level chunks (Geyser). Sub-chunk requests are
+   * then never answered, and repeating them for every missing section was
+   * followed by "RakNet transport closed (reason 22)" on HugoSMP. */
+  private fullChunks = false;
 
   constructor(private sender: BotSender, private inventory: BedrockInventory, private version: string) {}
 
@@ -139,6 +143,7 @@ export class BedrockAutoButton {
 
   onStartGame(packet: any): void {
     this.reset(packet.dimension ?? 0);
+    this.fullChunks = false;
     this.startGameData = { itemstates: packet.itemstates, block_network_ids_are_hashes: packet.block_network_ids_are_hashes };
     this.registry = undefined; this.Block = undefined;
     if (this.mode !== "off") this.initializeRegistry();
@@ -189,15 +194,24 @@ export class BedrockAutoButton {
     if (packet.dimension != null && packet.dimension !== this.dimension) return;
     const count = packet.sub_chunk_count;
     if (!Number.isInteger(count) || count < 0 || count > 24) return;
+    this.fullChunks = true;
     const view = this.sender.playerView;
     if (!view || Math.abs(packet.x - chunk(view.position).x) > 1 || Math.abs(packet.z - chunk(view.position).z) > 1) return;
     let offset = 0;
     try {
       const decoded: Array<[string, Uint32Array]> = [];
+      const bottom = this.dimension === 0 ? -4 : 0, top = this.dimension === 0 ? 19 : 15;
+      let highest = bottom - 1;
       for (let i = 0; i < count; i++) {
         const section = readSubchunk(packet.payload.subarray(offset)); offset += section.consumed;
-        const p = { x: packet.x, y: section.y ?? i + (this.dimension === 0 ? -4 : 0), z: packet.z };
+        const p = { x: packet.x, y: section.y ?? i + bottom, z: packet.z };
+        highest = Math.max(highest, p.y);
         if (this.nearby(p)) decoded.push([key(p), section.blocks]);
+      }
+      // A complete chunk omits the empty sections above its last one: air.
+      for (let y = highest + 1; y <= top; y++) {
+        const p = { x: packet.x, y, z: packet.z };
+        if (this.nearby(p)) decoded.push([key(p), new Uint32Array()]);
       }
       for (const [id, data] of decoded) {
         this.sections.set(id, data); this.pending.delete(id);
@@ -260,6 +274,8 @@ export class BedrockAutoButton {
   }
 
   private requestSections(view: PlayerView, now: number): void {
+    // Complete chunks arrive by themselves; never ask a full-chunk server.
+    if (this.fullChunks) return;
     const center = chunk(view.position), requests: Array<Vec & { dx: number; dy: number; dz: number }> = [];
     for (const [id] of this.sections) { const [x, y, z] = id.split(",").map(Number); if (!this.nearby({ x, y, z })) this.sections.delete(id); }
     for (const [id] of this.pending) { const [x, y, z] = id.split(",").map(Number); if (!this.nearby({ x, y, z })) this.pending.delete(id); }
