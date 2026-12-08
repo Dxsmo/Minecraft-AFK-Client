@@ -157,6 +157,7 @@ export class BedrockAutoButton {
   private chunkStats = { received: 0, stored: 0, lastCount: null as unknown, lastLength: 0, lastError: "", lastHead: "" };
   private hashedIds: unknown = null;
   private customBlocks = 0;
+  private customNames = "";
   private activity = { start: 0, cont: 0, predict: 0, use: 0, changes: 0, serverBreak: 0 };
   private activityAt = 0;
   private lastTarget: { label: string; position: Vec } | null = null;
@@ -225,6 +226,9 @@ export class BedrockAutoButton {
       if (palette) {
         this.registry.blocksByRuntimeId = palette;
         this.customBlocks = (this.startGameData.block_properties as unknown[]).length;
+        this.customNames = (this.startGameData.block_properties as Array<{ name?: string; state?: unknown }>)
+          .filter(entry => typeof entry?.name === "string" && !entry.name.startsWith("minecraft:"))
+          .map(entry => `${entry.name}×${customStateCount(entry.state)}`).join(", ");
       }
     }
     const air = (Object.entries(this.registry.blocksByRuntimeId) as [string, any][])
@@ -435,7 +439,20 @@ export class BedrockAutoButton {
     const look = view ? `Position ${[view.position.x, view.position.y, view.position.z].map(n => n.toFixed(1)).join(",")}, Blick ${[view.direction.x, view.direction.y, view.direction.z].map(n => n.toFixed(2)).join(",")}` : "Position unbekannt";
     return `${look}; Dimension ${this.dimension}; Chunks empfangen ${c.received}, gespeichert ${c.stored}, letzte Abschnittszahl ${String(c.lastCount)}, `
       + `Länge ${c.lastLength}, Anfang ${c.lastHead || "–"}${c.lastError ? `, Fehler: ${c.lastError}` : ""}; Abschnitte ${this.sections.size}; `
-      + `Hash-IDs ${String(this.hashedIds)}; eigene Server-Blöcke ${this.customBlocks}; Block am Kopf ${view ? this.blockName(view.position) : "?"}; Registry ${this.registry ? "ok" : "fehlt"}`;
+      + `Hash-IDs ${String(this.hashedIds)}; eigene Server-Blöcke ${this.customBlocks}${this.customNames ? ` (${this.customNames})` : ""}; Block am Kopf ${view ? this.blockName(view.position) : "?"}; `
+      + `unter den Füßen ${view ? this.blockName({ x: view.position.x, y: view.position.y - 2.62, z: view.position.z }) : "?"}; im Blick ${view ? this.rayNames(view) : "?"}; Registry ${this.registry ? "ok" : "fehlt"}`;
+  }
+
+  /** Distinct blocks along the view ray up to 5 blocks, with their positions. */
+  private rayNames(view: PlayerView): string {
+    const out: string[] = []; const seen = new Set<string>();
+    for (let d = 0.25; d <= 5; d += 0.25) {
+      const p = { x: view.position.x + view.direction.x * d, y: view.position.y + view.direction.y * d, z: view.position.z + view.direction.z * d };
+      const id = key({ x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) });
+      if (seen.has(id)) continue; seen.add(id);
+      out.push(`${this.blockName(p)}@${id}`);
+    }
+    return out.join(" / ");
   }
 
   private blockName(p: Vec): string {
