@@ -135,6 +135,24 @@ describe("Bedrock automation with the installed wire codec", () => {
     expect(test.packets.at(-1)!.params.block_action).toBeUndefined();
   });
 
+  it("never requests sub-chunks before the server announced request mode, even before its first chunk arrives", async () => {
+    const test = setup("1.26.60");
+    test.sender.updatePosition({ x: 0.5, y: 70.5, z: 0.5 }, 0, 0);
+    const registry = require("prismarine-registry")("bedrock_1.26.60");
+    const start = { itemstates: registry.writeItemStates(), block_network_ids_are_hashes: false, dimension: 0 };
+    const held = new BedrockAutoButton(test.sender, test.inventory, "1.26.60");
+    held.onStartGame(start); held.configure("left");
+    test.sender.mouseInput = () => held.tick(Date.now());
+    test.inventory.onContent({ window_id: "inventory", input: Array.from({ length: 36 }, empty) });
+    for (let i = 0; i < 60; i++) { await vi.advanceTimersByTimeAsync(50); test.sender.tickInput(); }
+    const lookup = held.openNearestSpawner(true);
+    for (let i = 0; i < 30; i++) { await vi.advanceTimersByTimeAsync(100); test.sender.tickInput(); }
+    expect(await lookup).toBe(false);
+    expect(test.packets.filter(p => p.name === "subchunk_request")).toHaveLength(0);
+    // Nothing is known about the world: no click is invented.
+    expect(test.packets.filter(p => p.params.block_action || p.name === "inventory_transaction")).toHaveLength(0);
+  });
+
   function mouse(version: string, mode: "left" | "right", hashes = false) {
     const test = setup(version);
     test.sender.updatePosition({ x: 0.5, y: 70.5, z: 0.5 }, 0, 0);
@@ -146,6 +164,8 @@ describe("Bedrock automation with the installed wire codec", () => {
     held.onStartGame(start); held.configure(mode);
     test.sender.mouseInput = () => held.tick(Date.now());
     test.inventory.onContent({ window_id: "inventory", input: Array.from({ length: 36 }, empty) });
+    // A vanilla server announces sub-chunk request mode in its level chunks.
+    held.onLevelChunk({ x: 0, z: 0, dimension: 0, cache_enabled: false, sub_chunk_count: -2, highest_subchunk_count: 20, payload: Buffer.alloc(0) });
     test.sender.tickInput();
     const request = test.packets.find(p => p.name === "subchunk_request")!.params;
     held.onSubchunk({ cache_enabled: false, dimension: 0, origin: request.origin,

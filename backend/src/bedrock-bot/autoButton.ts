@@ -97,10 +97,11 @@ export class BedrockAutoButton {
   private lastAttack = 0;
   private worldLookupUntil = 0;
   private worldGeneration = 0;
-  /** The server sends complete level chunks (Geyser). Sub-chunk requests are
-   * then never answered, and repeating them for every missing section was
-   * followed by "RakNet transport closed (reason 22)" on HugoSMP. */
-  private fullChunks = false;
+  /** Sub-chunks may only be requested after the server announced request mode
+   * in a level_chunk (sub_chunk_count -1/-2). Geyser always sends complete
+   * chunks; an unsolicited subchunk_request makes it stop processing the
+   * session (no command answers, then "RakNet transport closed (reason 22)"). */
+  private subchunkRequests = false;
 
   constructor(private sender: BotSender, private inventory: BedrockInventory, private version: string) {}
 
@@ -143,7 +144,7 @@ export class BedrockAutoButton {
 
   onStartGame(packet: any): void {
     this.reset(packet.dimension ?? 0);
-    this.fullChunks = false;
+    this.subchunkRequests = false;
     this.startGameData = { itemstates: packet.itemstates, block_network_ids_are_hashes: packet.block_network_ids_are_hashes };
     this.registry = undefined; this.Block = undefined;
     if (this.mode !== "off") this.initializeRegistry();
@@ -190,11 +191,13 @@ export class BedrockAutoButton {
   /** Geyser sends complete level chunks instead of on-demand subchunks. Keep
    * only the sections around the player, also before the user enables input. */
   onLevelChunk(packet: any): void {
-    if (packet.cache_enabled || !Buffer.isBuffer(packet.payload) || !Number.isInteger(packet.x) || !Number.isInteger(packet.z)) return;
+    if (!Number.isInteger(packet.x) || !Number.isInteger(packet.z)) return;
     if (packet.dimension != null && packet.dimension !== this.dimension) return;
     const count = packet.sub_chunk_count;
-    if (!Number.isInteger(count) || count < 0 || count > 24) return;
-    this.fullChunks = true;
+    // -1/-2 (also read as unsigned 0xFFFFFFFF/0xFFFFFFFE): the client must request sections.
+    if (count === -1 || count === -2 || count === 0xffffffff || count === 0xfffffffe) { this.subchunkRequests = true; return; }
+    if (packet.cache_enabled || !Buffer.isBuffer(packet.payload)) return;
+    if (!Number.isInteger(count) || count < 0 || count > 64) return;
     const view = this.sender.playerView;
     if (!view || Math.abs(packet.x - chunk(view.position).x) > 1 || Math.abs(packet.z - chunk(view.position).z) > 1) return;
     let offset = 0;
@@ -274,8 +277,8 @@ export class BedrockAutoButton {
   }
 
   private requestSections(view: PlayerView, now: number): void {
-    // Complete chunks arrive by themselves; never ask a full-chunk server.
-    if (this.fullChunks) return;
+    // Complete chunks arrive by themselves; only ask a server in request mode.
+    if (!this.subchunkRequests) return;
     const center = chunk(view.position), requests: Array<Vec & { dx: number; dy: number; dz: number }> = [];
     for (const [id] of this.sections) { const [x, y, z] = id.split(",").map(Number); if (!this.nearby({ x, y, z })) this.sections.delete(id); }
     for (const [id] of this.pending) { const [x, y, z] = id.split(",").map(Number); if (!this.nearby({ x, y, z })) this.pending.delete(id); }

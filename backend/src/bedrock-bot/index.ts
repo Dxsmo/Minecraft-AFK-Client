@@ -21,6 +21,7 @@ import { BedrockConnectionProgress, bedrockLoginFailure } from "./connection.js"
 import { selectBedrockVersion, type BedrockVersionSelection } from "./version.js";
 import { discoverBedrockServer } from "./discovery.js";
 import { BedrockPacketRecovery, installBedrockFrameValidation, type BedrockDecodeClient } from "./packetRecovery.js";
+import { PacketTrace } from "./packetTrace.js";
 import { installBedrockNetworkNbtArrays } from "./networkNbt.js";
 
 process.umask(0o077);
@@ -135,6 +136,15 @@ async function main(): Promise<void> {
   }
 
   const c = client as unknown as { on(event: string, cb: (...args: unknown[]) => void): void; close?: () => void; disconnect?: () => void };
+  // Diagnostics for silent transport drops: which packets came and went last.
+  const trace = new PacketTrace();
+  (client as unknown as { on(event: string, cb: (packet: { data?: { name?: string } }) => void): void })
+    .on("packet", packet => { if (packet?.data?.name) trace.onReceived(packet.data.name); });
+  for (const method of ["queue", "write"] as const) {
+    const target = client as unknown as Record<string, (name: string, params: object) => unknown>;
+    const original = target[method]?.bind(client);
+    if (original) target[method] = (name: string, params: object) => { const result = original(name, params); trace.onSent(name); return result; };
+  }
   const sender = new BotSender(client as never, config.username);
   const behavior = new BehaviorState({ ...config, version: selected?.version ?? config.version }, sender);
 
@@ -221,6 +231,7 @@ async function main(): Promise<void> {
 
   const onGone = (reason: string) => {
     if (exiting) return;
+    if (spawned && /RakNet transport closed|Connection closed/.test(reason || "Connection closed")) emit({ type: "warning", message: trace.describe() });
     emit({ type: "disconnect", reason: spawned ? reason || null : versionFailure(reason || "Connection closed") });
     shutdown(0);
   };
