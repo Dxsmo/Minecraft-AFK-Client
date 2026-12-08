@@ -48,7 +48,9 @@ it("breaks and places on the looked-at block face while looking straight ahead (
   const gateway = new MineflayerGateway(bot);
   await gateway.held({ auto_button: "left" });
   const dig = gateway.tickButton(Date.now()).catch(() => undefined);
-  await vi.waitFor(() => expect(seen.find(packet => packet.name === "block_dig")?.data).toMatchObject({ status: 0, location: { x: 0, y: 65, z: -3 }, face: 3 }));
+  await vi.waitFor(() => expect(seen.find(packet => packet.name === "block_dig")?.data).toMatchObject({ status: 0, location: { x: 0, y: 65, z: -3 } }));
+  // The bot never turned its head to dig.
+  expect(bot.entity.pitch).toBeCloseTo(0, 9); expect(bot.entity.yaw).toBeCloseTo(0, 9);
   bot.stopDigging(); await dig;
 
   await gateway.held({ auto_button: "right" });

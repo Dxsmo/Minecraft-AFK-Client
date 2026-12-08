@@ -24,7 +24,7 @@ describe("Mineflayer held mouse button", () => {
     await gateway.held({ auto_button: "left" });
     await gateway.tickButton(1000);
     expect(bot.attack).not.toHaveBeenCalled(); expect(bot.swingArm).not.toHaveBeenCalled();
-    expect(bot.dig).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "stone" }), true, new Vec3(0, 0, 1));
+    expect(bot.dig).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "stone" }), "ignore", new Vec3(0, 0, 1));
   });
 
   it("left click attacks a living mob in front of the block", async () => {
@@ -43,5 +43,16 @@ describe("Mineflayer held mouse button", () => {
     const [, face, cursor] = bot.activateBlock.mock.calls[0] as unknown as [unknown, Vec3, Vec3];
     expect(face).toEqual(new Vec3(0, 0, 1));
     expect(cursor.x).toBeCloseTo(0.4); expect(cursor.y).toBeCloseTo(0.6); expect(cursor.z).toBeCloseTo(1);
+  });
+
+  it("places on the looked-at face without turning the head (26.1 packet)", async () => {
+    const write = vi.fn();
+    const bot = Object.assign(fakeBot({}, stone()), { supportFeature: (name: string) => name === "blockPlaceHasInsideBlock", _client: { state: "play", write } });
+    const gateway = new MineflayerGateway(bot as unknown as Bot);
+    await gateway.held({ auto_button: "right" });
+    await gateway.tickButton(1000);
+    expect(bot.look).not.toHaveBeenCalled(); expect(bot.activateBlock).not.toHaveBeenCalled();
+    expect(write).toHaveBeenCalledWith("block_place", expect.objectContaining({ location: new Vec3(0, 65, -3), direction: 3, hand: 0, insideBlock: false }));
+    expect(write.mock.calls[0][1].cursorZ).toBeCloseTo(1);
   });
 });

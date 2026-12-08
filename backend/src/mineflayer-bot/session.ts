@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { AutomationBehaviors, type BotOutput } from "../minecraft/behaviors.js";
 import type { Config, Command } from "../bedrock-bot/protocol.js";
 import { MineflayerGateway } from "./gateway.js";
+import { repairWorldHeight } from "./worldHeight.js";
 import { selectJavaVersion } from "../minecraft/versions.js";
 import { microsoftClientOptions } from "../minecraft/microsoftClient.js";
 import { onPositionChange } from "./positionChanges.js";
@@ -31,6 +32,19 @@ export function startMineflayer(config: Config, emit: BotOutput, ended: (code: n
   const bot = mineflayer.createBot(options as unknown as BotOptions);
   const gateway = new MineflayerGateway(bot);
   gateway.report = message => emit({ type: "warning", message });
+  // Mineflayer applies login/respawn data first and then emits "game";
+  // repair the world height there, before any chunk column is created.
+  let dimensionId: unknown;
+  for (const name of ["login", "respawn"]) bot._client.on(name, (packet: { worldState?: { dimension?: unknown }; dimension?: unknown }) => {
+    dimensionId = (packet.worldState ?? packet).dimension;
+  });
+  bot.on("game", () => {
+    const game = bot.game as unknown as { dimension?: string; minY?: number; height?: number };
+    const before = `${game.minY}/${game.height}`;
+    if (repairWorldHeight(game, bot.registry as never, dimensionId)) {
+      emit({ type: "behavior_log", message: `Welthöhe korrigiert (${game.dimension}): ${before} → ${game.minY}/${game.height}` });
+    }
+  });
   const behaviors = new AutomationBehaviors(config, gateway, emit);
   behaviors.pause(config.autosell_pause_after_ms ?? 0, config.autosell_resume_after_ms ?? 0);
   let closed = false, spawned = false, busy = false, lastHeartbeat = 0, lastWarning = 0;

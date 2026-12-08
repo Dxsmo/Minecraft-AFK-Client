@@ -196,24 +196,20 @@ export class MineflayerGateway implements GameGateway {
         if (block && face) {
           const hit = block.intersect ? block.intersect.minus(block.position) : new Vec3(0.5, 0.5, 0.5);
           const cursor = new Vec3(clamp01(hit.x), clamp01(hit.y), clamp01(hit.z));
-          // activateBlock always waits for a smooth head turn to the block
-          // centre, which never completes while Mineflayer physics is idle.
-          // Turn there instantly first so that wait returns at once.
-          await this.faceInstantly(block.position.offset(0.5, 0.5, 0.5));
           this.buttonStats.uses++;
-          await this.bot.activateBlock(block, face, cursor);
+          await this.placeOn(block, block.face ?? 1, face, cursor);
         } else if (!this.bot.usingHeldItem) { this.buttonStats.uses++; this.bot.activateItem(); }
       } else {
         const entity = this.attackTarget(block);
         if (entity) { this.bot.attack(entity); this.buttonStats.attacks++; this.nextButton = now + 625; }
-        // forceLook=true turns to the hit face instantly; false would wait for a
-        // smooth head turn that never completes while Mineflayer physics is idle.
+        // "ignore": the bot never turns its head; it mines exactly the block
+        // it already looks at (a held click must not change the view).
         else if (block && face && this.bot.canDigBlock(block)) {
           this.buttonStats.digs++;
           try { this.buttonStats.digMs = this.bot.digTime(block); } catch { /* diagnostics only */ }
           const position = block.position.clone(), stats = this.buttonStats;
           try {
-            await this.bot.dig(block, true, face); stats.done++;
+            await this.bot.dig(block, "ignore", face); stats.done++;
             // Mineflayer marks the block air locally; only the server's state counts.
             setTimeout(() => { if (this.bot.blockAt(position)?.type) stats.reverted++; else stats.changes++; }, 1500);
           }
@@ -224,6 +220,20 @@ export class MineflayerGateway implements GameGateway {
         }
       }
     } finally { this.buttonBusy = false; }
+  }
+
+  /** A held right click on the looked-at face without turning the head.
+   * (Mineflayer's activateBlock always turns to the block centre first.) */
+  private async placeOn(block: { position: Vec3 }, direction: number, face: Vec3, cursor: Vec3): Promise<void> {
+    const bot = this.bot as Bot & { supportFeature(name: string): boolean };
+    if (!bot.supportFeature?.("blockPlaceHasInsideBlock")) {
+      await this.faceInstantly(block.position.offset(0.5, 0.5, 0.5));
+      await this.bot.activateBlock(block as never, face, cursor);
+      return;
+    }
+    bot._client.write("block_place", { location: block.position, direction, hand: 0, cursorX: cursor.x, cursorY: cursor.y, cursorZ: cursor.z,
+      insideBlock: false, sequence: 0, worldBorderHit: false });
+    bot.swingArm("right");
   }
 
   private async faceInstantly(point: Vec3): Promise<void> {
