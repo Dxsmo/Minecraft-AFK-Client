@@ -45,6 +45,8 @@ export class MineflayerGateway implements GameGateway {
   private buttonStats = this.freshStats();
   private buttonReportAt = 0;
   private watchedTarget: Vec3 | null = null;
+  private digSequence = 0;
+  private cancelDig: (() => void) | null = null;
 
   constructor(private bot: Bot) {
     // Placing: a neighbour of the looked-at block turns from air into a block.
@@ -86,7 +88,7 @@ export class MineflayerGateway implements GameGateway {
       const ray = [1, 2, 3, 4].map(d => this.bot.blockAt(eye.plus(dir.scaled(d)))?.name ?? "null").join("/");
       return `Welt: Dimension ${game.dimension}, minY ${game.minY}, Höhe ${game.height}, Chunks geladen ${world.getColumns?.().length ?? "?"}, `
         + `Chunk am Bot ${world.getColumnAt?.(entity.position) ? "ja" : "nein"}, unter den Füßen ${this.bot.blockAt(entity.position.offset(0, -1, 0))?.name ?? "null"}, `
-        + `im Blick 1–4 Blöcke ${ray}, am Boden ${entity.onGround}`;
+        + `im Blick 1–4 Blöcke ${ray}, am Boden ${entity.onGround}, Fahrzeug ${(this.bot as { vehicle?: { name?: string } | null }).vehicle?.name ?? "keins"}`;
     } catch (err) { return `Welt: ${err instanceof Error ? err.message : String(err)}`; }
   }
 
@@ -144,7 +146,7 @@ export class MineflayerGateway implements GameGateway {
     const previous = this.cfg.auto_button;
     this.cfg = { ...config };
     this.bot.setControlState("sneak", !!config.crouch_enabled);
-    if (previous !== config.auto_button) { this.bot.stopDigging(); if (this.bot.usingHeldItem) this.bot.deactivateItem(); }
+    if (previous !== config.auto_button) { this.cancelDig?.(); this.bot.stopDigging(); if (this.bot.usingHeldItem) this.bot.deactivateItem(); }
     this.nextButton = 0;
   }
 
@@ -209,7 +211,8 @@ export class MineflayerGateway implements GameGateway {
           try { this.buttonStats.digMs = this.bot.digTime(block); } catch { /* diagnostics only */ }
           const position = block.position.clone(), stats = this.buttonStats;
           try {
-            await this.bot.dig(block, "ignore", face); stats.done++;
+            if (!await this.digLooked(block, block.face ?? 1)) return;
+            stats.done++;
             // Mineflayer marks the block air locally; only the server's state counts.
             setTimeout(() => { if (this.bot.blockAt(position)?.type) stats.reverted++; else stats.changes++; }, 1500);
           }
@@ -220,6 +223,29 @@ export class MineflayerGateway implements GameGateway {
         }
       }
     } finally { this.buttonBusy = false; }
+  }
+
+  /** Vanilla-like held left click on the looked-at face: start, swing,
+   * finish after the dig time, with the real face and increasing sequence
+   * numbers. Mineflayer's dig either turns the head or always reports the
+   * top face, which servers reject for a block at eye level. Returns false
+   * when the dig was cancelled (abort sent). */
+  private async digLooked(block: { position: Vec3; name: string }, face: number): Promise<boolean> {
+    const bot = this.bot;
+    const ms = bot.digTime(block as never);
+    if (!Number.isFinite(ms)) throw new Error(`Abbauzeit für ${block.name} ist unendlich`);
+    const location = block.position.clone();
+    const send = (status: number) => bot._client.write("block_dig", { status, location, face, sequence: ++this.digSequence });
+    send(0); bot.swingArm("right");
+    const swing = setInterval(() => bot.swingArm("right"), 350);
+    try {
+      const finished = await new Promise<boolean>(resolve => {
+        const timer = setTimeout(() => resolve(true), ms);
+        this.cancelDig = () => { clearTimeout(timer); resolve(false); };
+      });
+      send(finished ? 2 : 1);
+      return finished;
+    } finally { clearInterval(swing); this.cancelDig = null; }
   }
 
   /** A held right click on the looked-at face without turning the head.
@@ -271,11 +297,12 @@ export class MineflayerGateway implements GameGateway {
     return best?.target ?? null;
   }
 
-  transition(): void { this.bot.stopDigging?.(); this.nextButton = 0; }
+  transition(): void { this.cancelDig?.(); this.bot.stopDigging?.(); this.nextButton = 0; }
   suspendButton(reason = "Automatik hat Vorrang"): void {
     if (this.cfg.auto_button && this.cfg.auto_button !== "off") { this.buttonIdle(reason); this.reportButton(Date.now()); }
+    this.cancelDig?.();
     if (this.bot.targetDigBlock) this.bot.stopDigging();
     if (this.bot.usingHeldItem) this.bot.deactivateItem();
   }
-  dispose(): void { this.cfg = {}; this.bot.stopDigging?.(); }
+  dispose(): void { this.cfg = {}; this.cancelDig?.(); this.bot.stopDigging?.(); }
 }

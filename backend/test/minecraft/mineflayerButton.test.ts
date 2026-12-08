@@ -7,7 +7,8 @@ import { MineflayerGateway } from "../../src/mineflayer-bot/gateway.js";
 function fakeBot(entities: Record<string, unknown>, block: unknown) {
   const self = { position: new Vec3(0.5, 64, 0.5), eyeHeight: 1.62, yaw: 0, pitch: 0 };
   return {
-    entity: self, entities: { 1: self, ...entities }, currentWindow: null, usingHeldItem: false, _client: { state: "play" },
+    entity: self, entities: { 1: self, ...entities }, currentWindow: null, usingHeldItem: false, _client: { state: "play", write: vi.fn() },
+    digTime: vi.fn(() => 50), blockAt: vi.fn(() => null),
     world: { raycast: vi.fn(() => block) }, look: vi.fn(async () => {}), canDigBlock: vi.fn(() => true),
     attack: vi.fn(), dig: vi.fn(async () => {}), swingArm: vi.fn(), activateBlock: vi.fn(async () => {}), activateItem: vi.fn(),
     setControlState: vi.fn(), stopDigging: vi.fn(), deactivateItem: vi.fn(),
@@ -23,8 +24,13 @@ describe("Mineflayer held mouse button", () => {
     const gateway = new MineflayerGateway(bot as unknown as Bot);
     await gateway.held({ auto_button: "left" });
     await gateway.tickButton(1000);
-    expect(bot.attack).not.toHaveBeenCalled(); expect(bot.swingArm).not.toHaveBeenCalled();
-    expect(bot.dig).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "stone" }), "ignore", new Vec3(0, 0, 1));
+    expect(bot.attack).not.toHaveBeenCalled();
+    // Real looked-at face (south, 3), increasing sequence, no head turn.
+    expect(bot._client.write.mock.calls).toEqual([
+      ["block_dig", { status: 0, location: new Vec3(0, 65, -3), face: 3, sequence: 1 }],
+      ["block_dig", { status: 2, location: new Vec3(0, 65, -3), face: 3, sequence: 2 }],
+    ]);
+    expect(bot.look).not.toHaveBeenCalled(); expect(bot.dig).not.toHaveBeenCalled();
   });
 
   it("left click attacks a living mob in front of the block", async () => {
