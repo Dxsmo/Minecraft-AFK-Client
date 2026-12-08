@@ -47,16 +47,17 @@ export class MineflayerGateway implements GameGateway {
   private watchedTarget: Vec3 | null = null;
 
   constructor(private bot: Bot) {
+    // Placing: a neighbour of the looked-at block turns from air into a block.
+    // (Breaking is confirmed separately: Mineflayer sets air locally itself.)
     bot.on?.("blockUpdate", (oldBlock: { type?: number; position?: Vec3 } | null, newBlock: { type?: number; position?: Vec3 } | null) => {
       const position = newBlock?.position ?? oldBlock?.position;
-      if (!position || !this.watchedTarget || oldBlock?.type === newBlock?.type) return;
-      // The looked-at block itself (break) or a neighbour (place) changed.
-      if (Math.abs(position.x - this.watchedTarget.x) + Math.abs(position.y - this.watchedTarget.y) + Math.abs(position.z - this.watchedTarget.z) <= 1) this.buttonStats.changes++;
+      if (!position || !this.watchedTarget || this.cfg.auto_button !== "right" || oldBlock?.type !== 0 || !newBlock?.type) return;
+      if (Math.abs(position.x - this.watchedTarget.x) + Math.abs(position.y - this.watchedTarget.y) + Math.abs(position.z - this.watchedTarget.z) === 1) this.buttonStats.changes++;
     });
   }
 
   private freshStats() {
-    return { idle: new Map<string, number>(), digs: 0, done: 0, errors: 0, lastError: "", uses: 0, swings: 0, attacks: 0, changes: 0, target: "" };
+    return { idle: new Map<string, number>(), digs: 0, done: 0, reverted: 0, errors: 0, lastError: "", uses: 0, swings: 0, attacks: 0, changes: 0, target: "", digMs: 0 };
   }
 
   private buttonIdle(reason: string): void { this.buttonStats.idle.set(reason, (this.buttonStats.idle.get(reason) ?? 0) + 1); }
@@ -71,8 +72,8 @@ export class MineflayerGateway implements GameGateway {
     const idle = [...s.idle].sort((a, b) => b[1] - a[1]).map(([reason, count]) => `${reason} ×${count}`).join(", ");
     const pos = this.bot.entity?.position, eye = this.bot.entity;
     this.report(`Auto-Button (${mode}) Java tut nichts sichtbar: Ziel ${s.target || "keins"}; `
-      + (mode === "right" ? `Rechtsklicks ${s.uses}` : `Abbau gestartet ${s.digs}, abgeschlossen ${s.done}, Fehler ${s.errors}${s.lastError ? ` (${s.lastError})` : ""}, nur Schwingen ${s.swings}`)
-      + `; Blockänderungen am Ziel 0; Pausen: ${idle || "keine"}; Position ${pos ? [pos.x, pos.y, pos.z].map(n => n.toFixed(1)).join(",") : "?"}, Yaw ${eye?.yaw?.toFixed(2)}, Pitch ${eye?.pitch?.toFixed(2)}`);
+      + (mode === "right" ? `Rechtsklicks ${s.uses}; platzierte Blöcke 0` : `Abbau gestartet ${s.digs} (Abbauzeit laut Bot ${(s.digMs / 1000).toFixed(2)}s, am Boden ${this.bot.entity?.onGround}), fertig gemeldet ${s.done}, vom Server zurückgesetzt ${s.reverted}, Fehler ${s.errors}${s.lastError ? ` (${s.lastError})` : ""}, nur Schwingen ${s.swings}`)
+      + `; Pausen: ${idle || "keine"}; Position ${pos ? [pos.x, pos.y, pos.z].map(n => n.toFixed(1)).join(",") : "?"}, Yaw ${eye?.yaw?.toFixed(2)}, Pitch ${eye?.pitch?.toFixed(2)}`);
   }
 
   private identity(window: Window): string {
@@ -195,7 +196,13 @@ export class MineflayerGateway implements GameGateway {
         // smooth head turn that never completes while Mineflayer physics is idle.
         else if (block && face && this.bot.canDigBlock(block)) {
           this.buttonStats.digs++;
-          try { await this.bot.dig(block, true, face); this.buttonStats.done++; }
+          try { this.buttonStats.digMs = this.bot.digTime(block); } catch { /* diagnostics only */ }
+          const position = block.position.clone(), stats = this.buttonStats;
+          try {
+            await this.bot.dig(block, true, face); stats.done++;
+            // Mineflayer marks the block air locally; only the server's state counts.
+            setTimeout(() => { if (this.bot.blockAt(position)?.type) stats.reverted++; else stats.changes++; }, 1500);
+          }
           catch (err) { this.buttonStats.errors++; this.buttonStats.lastError = err instanceof Error ? err.message : String(err); this.nextButton = Date.now() + 1000; }
         } else {
           if (block) this.buttonIdle(`${block.name} nicht abbaubar/zu weit`);

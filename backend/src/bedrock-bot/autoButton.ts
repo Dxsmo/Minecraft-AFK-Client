@@ -115,7 +115,7 @@ export class BedrockAutoButton {
   private reportedAt = 0;
   private chunkStats = { received: 0, stored: 0, lastCount: null as unknown, lastLength: 0, lastError: "", lastHead: "" };
   private hashedIds: unknown = null;
-  private activity = { start: 0, cont: 0, predict: 0, use: 0, changes: 0 };
+  private activity = { start: 0, cont: 0, predict: 0, use: 0, changes: 0, serverBreak: 0 };
   private activityAt = 0;
   private lastTarget: { label: string; position: Vec } | null = null;
 
@@ -133,7 +133,7 @@ export class BedrockAutoButton {
     if (this.mining) this.sender.queueBlockAction({ action: "abort_break", position: this.mining.position, face: this.mining.face });
     this.mode = mode; this.mining = null; this.useUntil = 0; this.useRequested = false;
     this.activeAt = Date.now(); this.reportedAt = 0; this.activityAt = Date.now();
-    this.activity = { start: 0, cont: 0, predict: 0, use: 0, changes: 0 };
+    this.activity = { start: 0, cont: 0, predict: 0, use: 0, changes: 0, serverBreak: 0 };
     if (mode === "off") this.pending.clear();
     else if (!this.registry && this.startGameData) this.initializeRegistry();
   }
@@ -250,6 +250,11 @@ export class BedrockAutoButton {
     }
   }
 
+  /** Geyser answers an accepted start_break with a block_start_break level event. */
+  onLevelEvent(packet: any): void {
+    if (/^block_(start|stop)_break$/.test(String(packet?.event))) this.activity.serverBreak++;
+  }
+
   onUpdateBlock(packet: any): void {
     if (!finite(packet.position) || (packet.layer ?? 0) !== 0) return;
     const t = this.lastTarget?.position;
@@ -363,11 +368,11 @@ export class BedrockAutoButton {
   private reportActivity(now: number): void {
     if (now - this.activityAt < 60_000) return;
     const a = this.activity;
-    this.activityAt = now; this.activity = { start: 0, cont: 0, predict: 0, use: 0, changes: 0 };
+    this.activityAt = now; this.activity = { start: 0, cont: 0, predict: 0, use: 0, changes: 0, serverBreak: 0 };
     if (a.changes > 0 || a.start + a.cont + a.predict + a.use === 0) return;
     emit({ type: "warning", message: `Auto-Button (${this.mode}) Bedrock sendet, aber der Server ändert nichts: Ziel ${this.lastTarget?.label ?? "keins (Luft)"}`
       + `${this.mining ? `, Abbauzeit ${(this.mining.duration / 1000).toFixed(1)}s` : ""}; in 60s gesendet: Abbau-Start ${a.start}, weiter ${a.cont}, fertig ${a.predict}, Rechtsklicks ${a.use}; `
-      + `Blockänderungen am Ziel 0; Hand ${JSON.stringify(this.inventory.mouseHand?.item?.network_id ?? null)}; ${this.describe()}` });
+      + `Blockänderungen am Ziel 0; Abbau-Bestätigungen vom Server ${a.serverBreak}; Hand ${JSON.stringify(this.inventory.mouseHand?.item?.network_id ?? null)}; ${this.describe()}` });
   }
 
   private describe(): string {

@@ -303,6 +303,7 @@ async function main(): Promise<void> {
   c.on("item_registry", p => behavior.autoButton.onItemRegistry(p));
   c.on("level_chunk", p => behavior.autoButton.onLevelChunk(p));
   c.on("update_block", p => behavior.autoButton.onUpdateBlock(p));
+  c.on("level_event", p => behavior.autoButton.onLevelEvent(p));
   c.on("update_subchunk_blocks", (p: any) => {
     for (const block of p.blocks ?? []) behavior.autoButton.onUpdateBlock({ ...block, block_runtime_id: block.runtime_id });
   });
