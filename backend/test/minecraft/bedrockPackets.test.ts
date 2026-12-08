@@ -171,6 +171,21 @@ describe("Bedrock automation with the installed wire codec", () => {
     expect(test.packets.at(-1)!.params.block_action).toEqual([expect.objectContaining({ action: "start_break", position: { x: 0, y: 70, z: 2 } })]);
   });
 
+  it("sorts server-defined blocks into the runtime palette (Geyser custom blocks shift IDs)", async () => {
+    const { runtimePalette } = await import("../../src/bedrock-bot/autoButton.js");
+    const states = [{ name: "b" }, { name: "b" }, { name: "a" }];
+    const vanilla = { 0: { name: "b0" }, 1: { name: "b1" }, 2: { name: "a" } };
+    expect(runtimePalette(states, vanilla, [])).toBeNull();
+    // A custom block with 2×3 states; FNV-1 ordering decides where it goes.
+    const fnv1 = (name: string) => { let h = 0xcbf29ce484222325n; for (const c of Buffer.from(name)) { h = (h * 0x100000001b3n) & 0xffffffffffffffffn; h ^= BigInt(c); } return h; };
+    const custom = { name: "geyser:skull", state: { properties: [{ name: "x", enum: [0, 1] }, { name: "y", enum: [0, 1, 2] }] } };
+    const palette = runtimePalette(states, vanilla, [custom])!;
+    const order = ["minecraft:b", "minecraft:a", "geyser:skull"].sort((x, y) => (fnv1(x) < fnv1(y) ? -1 : 1));
+    const expected: string[] = [];
+    for (const name of order) expected.push(...(name === "minecraft:b" ? ["b0", "b1"] : name === "minecraft:a" ? ["a"] : Array(6).fill("custom")));
+    expect(Array.from({ length: 9 }, (_, i) => palette[i]?.name ?? "custom")).toEqual(expected);
+  });
+
   it("reports why a held button stays idle (missing world data) instead of failing silently", async () => {
     const test = setup("1.26.60");
     const warnings: string[] = [];
@@ -211,16 +226,22 @@ describe("Bedrock automation with the installed wire codec", () => {
     return { ...test, held, registry };
   }
 
+  // Right clicks are their own InventoryTransaction packets (Geyser ignores them inside PlayerAuthInput).
+  const uses = (packets: Array<{ name: string; params: any }>) => packets
+    .filter(p => p.name === "inventory_transaction" && p.params.transaction.transaction_type === "item_use").map(p => p.params.transaction.transaction_data);
+  const releases = (packets: Array<{ name: string; params: any }>) => packets
+    .filter(p => p.name === "inventory_transaction" && p.params.transaction.transaction_type === "item_release");
+
   it.each(["1.21.50", "1.21.130", "1.26.40", "1.26.51", "1.26.60"])("holds right use without release and switches exclusively to left in %s", version => {
     const { sender, packets, held } = mouse(version, "right");
     sender.tickInput();
-    const use = packets.at(-1)!.params;
-    expect(use.transaction.data).toMatchObject({ action_type: "click_block", block_position: { x: 0, y: 70, z: 2 }, face: 2, held_item: { network_id: 0 } });
-    expect(inputFlag(use, "item_interact")).toBe(true);
+    expect(uses(packets)[0]).toMatchObject({ action_type: "click_block", block_position: { x: 0, y: 70, z: 2 }, face: 2, held_item: { network_id: 0 } });
+    expect(packets.filter(p => p.name === "player_auth_input").some(p => p.params.transaction)).toBe(false);
     for (let i = 0; i < 10; i++) { vi.advanceTimersByTime(50); sender.tickInput(); }
-    expect(packets.filter(p => p.name === "inventory_transaction")).toHaveLength(0);
+    // Repeated like a held vanilla right click (every 200ms), never released while held.
+    expect(uses(packets).length).toBeGreaterThanOrEqual(3); expect(releases(packets)).toHaveLength(0);
     held.configure("left"); sender.tickInput();
-    expect(packets.filter(p => p.name === "inventory_transaction").map(p => p.params.transaction.transaction_type)).toEqual(["item_release"]);
+    expect(releases(packets)).toHaveLength(1);
     expect(packets.at(-1)!.params.block_action).toEqual([expect.objectContaining({ action: "start_break" })]);
     vi.advanceTimersByTime(50); sender.tickInput();
     expect(packets.at(-1)!.params.block_action).toEqual([expect.objectContaining({ action: "continue_break" })]);
@@ -236,20 +257,20 @@ describe("Bedrock automation with the installed wire codec", () => {
   it("uses hashed block IDs and resumes held input after a world reload without releasing", () => {
     const { sender, packets, held, inventory } = mouse("1.26.51", "right", true);
     sender.tickInput();
-    expect(packets.at(-1)!.params.transaction.data.action_type).toBe("click_block");
+    expect(uses(packets).at(-1)!.action_type).toBe("click_block");
     inventory.onOpen({ window_id: "first", window_type: "container" });
     vi.advanceTimersByTime(300); sender.tickInput();
-    expect(packets.at(-1)!.params.transaction).toBeFalsy();
+    expect(uses(packets)).toHaveLength(1);
     inventory.onClose({ window_id: "first" });
     held.reset(); sender.updatePosition({ x: 32.5, y: 70.5, z: 0.5 }, 0, 0, true);
     sender.tickInput();
-    expect(packets.at(-1)!.params.transaction).toBeFalsy();
+    expect(uses(packets)).toHaveLength(1);
     // Actual Geyser-style complete chunks, all air around the camera.
     held.onLevelChunk({ x: 2, z: 0, dimension: 0, cache_enabled: false, sub_chunk_count: 3,
       payload: Buffer.from([9, 0, 3, 9, 0, 4, 9, 0, 5]) });
     sender.tickInput();
-    expect(packets.at(-1)!.params.transaction.data.action_type).toBe("click_air");
-    expect(packets.filter(p => p.name === "inventory_transaction")).toHaveLength(0);
+    expect(uses(packets).at(-1)!.action_type).toBe("click_air");
+    expect(releases(packets)).toHaveLength(0);
   });
 
   it("does not restart an item held in use and releases only when the setting changes", () => {
@@ -257,7 +278,7 @@ describe("Bedrock automation with the installed wire codec", () => {
     sender.tickInput();
     held.observeMetadata({ runtime_entity_id: 123n, metadata: [{ key: "flags", value: { using_item: true } }] });
     for (let i = 0; i < 40; i++) { vi.advanceTimersByTime(50); sender.tickInput(); }
-    expect(packets.filter(p => p.name === "player_auth_input" && p.params.transaction)).toHaveLength(1);
+    expect(uses(packets)).toHaveLength(1);
     held.configure("off");
     expect(packets.at(-1)!.params.transaction.transaction_type).toBe("item_release");
   });
@@ -286,7 +307,7 @@ describe("Bedrock automation with the installed wire codec", () => {
     expect(packets.map(p => p.name)).toEqual(["player_auth_input"]);
     expect(packets[0].params.transaction).toBeFalsy();
     held.configure("right"); sender.tickInput();
-    expect(packets.at(-1)!.params.transaction.data).toMatchObject({ action_type: "click_block", block_position: { x: 0, y: 70, z: 2 } });
+    expect(uses(packets).at(-1)).toMatchObject({ action_type: "click_block", block_position: { x: 0, y: 70, z: 2 } });
   });
 
   it("does not attack entities through blocks and keeps mining/attacking mutually exclusive", () => {

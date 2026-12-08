@@ -8,6 +8,47 @@ type Vec = { x: number; y: number; z: number };
 type Mode = "off" | "left" | "right";
 const key = (p: Vec) => `${p.x},${p.y},${p.z}`;
 const chunk = (p: Vec): Vec => ({ x: Math.floor(p.x / 16), y: Math.floor(p.y / 16), z: Math.floor(p.z / 16) });
+/** 64-bit FNV-1 of a block name: the order of the vanilla runtime palette. */
+function fnv1(name: string): bigint {
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of Buffer.from(name)) { hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn; hash ^= BigInt(byte); }
+  return hash;
+}
+
+/** Number of states of a server-defined (custom) block: product of its enum properties. */
+function customStateCount(state: any): number {
+  const simple = (() => { try { return require("prismarine-nbt").simplify(state); } catch { return state; } })();
+  const properties: any[] = Array.isArray(simple?.properties) ? simple.properties : [];
+  return properties.reduce((count, property) => count * Math.max(1, Array.isArray(property?.enum) ? property.enum.length : 1), 1);
+}
+
+/**
+ * Non-hashed runtime IDs are positions in the palette sorted by FNV-1 of the
+ * block name. Server-defined blocks (start_game.block_properties, e.g. Geyser
+ * custom skulls/blocks) are sorted into that palette too and shift every ID
+ * after them. Without this the bot reads the wrong blocks (it "mined" air
+ * in its own head as polished_blackstone_wall).
+ */
+export function runtimePalette(blockStates: Array<{ name: string }>, vanilla: Record<string, any>, blockProperties: unknown): Record<number, any> | null {
+  const customs = (Array.isArray(blockProperties) ? blockProperties : [])
+    .filter((entry: any) => typeof entry?.name === "string" && !entry.name.startsWith("minecraft:"))
+    .map((entry: any) => ({ name: entry.name as string, start: -1, count: customStateCount(entry.state) }));
+  if (!customs.length) return null;
+  const groups: Array<{ name: string; start: number; count: number }> = [];
+  for (let i = 0; i < blockStates.length; i++) {
+    const name = `minecraft:${blockStates[i].name.replace(/^minecraft:/, "")}`;
+    if (groups.at(-1)?.name === name) groups.at(-1)!.count++; else groups.push({ name, start: i, count: 1 });
+  }
+  const ordered = [...groups, ...customs].map(group => ({ ...group, hash: fnv1(group.name) }))
+    .sort((a, b) => (a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0));
+  const palette: Record<number, any> = {};
+  let id = 0;
+  for (const group of ordered) {
+    for (let k = 0; k < group.count; k++, id++) if (group.start >= 0) palette[id] = vanilla[group.start + k];
+  }
+  return palette;
+}
+
 /** start_game names the dimension ("overworld"), chunk packets number it (0). */
 export function dimensionId(value: unknown): number {
   if (typeof value === "number" && Number.isInteger(value)) return value;
@@ -115,6 +156,7 @@ export class BedrockAutoButton {
   private reportedAt = 0;
   private chunkStats = { received: 0, stored: 0, lastCount: null as unknown, lastLength: 0, lastError: "", lastHead: "" };
   private hashedIds: unknown = null;
+  private customBlocks = 0;
   private activity = { start: 0, cont: 0, predict: 0, use: 0, changes: 0, serverBreak: 0 };
   private activityAt = 0;
   private lastTarget: { label: string; position: Vec } | null = null;
@@ -127,7 +169,7 @@ export class BedrockAutoButton {
     const hand = this.inventory.mouseHand ?? this.lastUseHand;
     if (this.mode === "right" && this.useRequested && view && hand) this.releasePending = { transaction: {
       legacy: { legacy_request_id: 0 }, transaction_type: "item_release", actions: [],
-      transaction_data: { action_type: "release", hotbar_slot: hand.slot, held_item: hand.item, head_pos: view.position },
+      transaction_data: { action_type: "release", hotbar_slot: hand.slot, held_item: hand.item, head_pos: view.position, hand: "main_hand" },
     } };
     this.flushRelease();
     if (this.mining) this.sender.queueBlockAction({ action: "abort_break", position: this.mining.position, face: this.mining.face });
@@ -163,7 +205,7 @@ export class BedrockAutoButton {
   onStartGame(packet: any): void {
     this.reset(packet.dimension ?? 0);
     this.subchunkRequests = false;
-    this.startGameData = { itemstates: packet.itemstates, block_network_ids_are_hashes: packet.block_network_ids_are_hashes };
+    this.startGameData = { itemstates: packet.itemstates, block_network_ids_are_hashes: packet.block_network_ids_are_hashes, block_properties: packet.block_properties };
     this.hashedIds = packet.block_network_ids_are_hashes;
     this.registry = undefined; this.Block = undefined;
     if (this.mode !== "off") this.initializeRegistry();
@@ -178,6 +220,13 @@ export class BedrockAutoButton {
     this.registry = require("prismarine-registry")(`bedrock_${this.version}`);
     this.registry.handleStartGame({ ...this.startGameData, itemstates: this.startGameData?.itemstates ?? this.itemStates ?? this.registry.writeItemStates() });
     this.Block = require("prismarine-block")(this.registry);
+    if (!this.startGameData?.block_network_ids_are_hashes) {
+      const palette = runtimePalette(this.registry.blockStates ?? [], this.registry.blocksByRuntimeId, this.startGameData?.block_properties);
+      if (palette) {
+        this.registry.blocksByRuntimeId = palette;
+        this.customBlocks = (this.startGameData.block_properties as unknown[]).length;
+      }
+    }
     const air = (Object.entries(this.registry.blocksByRuntimeId) as [string, any][])
       .find(([, block]) => block.stateId === this.registry.blocksByName.air.defaultState);
     this.air = air ? Number(air[0]) >>> 0 : 0;
@@ -252,7 +301,14 @@ export class BedrockAutoButton {
 
   /** Geyser answers an accepted start_break with a block_start_break level event. */
   onLevelEvent(packet: any): void {
-    if (/^block_(start|stop)_break$/.test(String(packet?.event))) this.activity.serverBreak++;
+    if (!/^block_(start|stop)_break$/.test(String(packet?.event))) return;
+    this.activity.serverBreak++;
+    // Geyser's start event carries the real break progress per tick (65535 = 1).
+    const p = packet.position, data = Number(packet.data);
+    if (packet.event === "block_start_break" && this.mining && finite(p) && data > 0
+      && Math.floor(p.x) === this.mining.position.x && Math.floor(p.y) === this.mining.position.y && Math.floor(p.z) === this.mining.position.z) {
+      this.mining.duration = Math.ceil(65535 / data) * 50;
+    }
   }
 
   onUpdateBlock(packet: any): void {
@@ -354,7 +410,6 @@ export class BedrockAutoButton {
       else if (action.action === "continue_break") this.activity.cont++;
       else if (action.action === "predict_break") this.activity.predict++;
     }
-    if (frame.transaction) this.activity.use++;
     this.reportActivity(now);
     if (frame.blockActions?.length || frame.transaction || this.idleReason === "attack") this.activeAt = now;
     else if (this.idleReason && now - this.activeAt >= 15_000 && now - this.reportedAt >= 60_000) {
@@ -380,7 +435,15 @@ export class BedrockAutoButton {
     const look = view ? `Position ${[view.position.x, view.position.y, view.position.z].map(n => n.toFixed(1)).join(",")}, Blick ${[view.direction.x, view.direction.y, view.direction.z].map(n => n.toFixed(2)).join(",")}` : "Position unbekannt";
     return `${look}; Dimension ${this.dimension}; Chunks empfangen ${c.received}, gespeichert ${c.stored}, letzte Abschnittszahl ${String(c.lastCount)}, `
       + `Länge ${c.lastLength}, Anfang ${c.lastHead || "–"}${c.lastError ? `, Fehler: ${c.lastError}` : ""}; Abschnitte ${this.sections.size}; `
-      + `Hash-IDs ${String(this.hashedIds)}; Registry ${this.registry ? "ok" : "fehlt"}`;
+      + `Hash-IDs ${String(this.hashedIds)}; eigene Server-Blöcke ${this.customBlocks}; Block am Kopf ${view ? this.blockName(view.position) : "?"}; Registry ${this.registry ? "ok" : "fehlt"}`;
+  }
+
+  private blockName(p: Vec): string {
+    const b = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) };
+    const section = this.sections.get(key(chunk(b)));
+    if (!section || !this.registry) return "unbekannt";
+    const runtime = section.length ? section[((b.x & 15) << 8) | ((b.z & 15) << 4) | (b.y & 15)] : this.air;
+    return (this.registry.blocksByRuntimeId[runtime] ?? this.registry.blocksByRuntimeId[runtime | 0])?.name ?? `ID ${runtime}`;
   }
 
   private input(now: number): InputFrame {
@@ -407,7 +470,7 @@ export class BedrockAutoButton {
       this.idleReason = "attack";
       if (now >= this.lastAttack && this.sender.packet("inventory_transaction", { transaction: { legacy: { legacy_request_id: 0 }, actions: [], transaction_type: "item_use_on_entity",
         transaction_data: { entity_runtime_id: entity.entity.runtime, action_type: this.mode === "left" ? "attack" : "interact",
-          hotbar_slot: hand.slot, held_item: hand.item, player_pos: view.position, click_pos: { x: 0, y: entity.entity.height / 2, z: 0 } } } })) this.lastAttack = now + (this.mode === "left" ? 500 : 200);
+          hotbar_slot: hand.slot, hand: "main_hand", held_item: hand.item, player_pos: view.position, click_pos: { x: 0, y: entity.entity.height / 2, z: 0 } } } })) this.lastAttack = now + (this.mode === "left" ? 500 : 200);
       if (this.mining) {
         const previous = this.mining;
         return { blockActions: [{ action: "abort_break", position: previous.position, face: previous.face }], sent: () => { this.mining = null; } };
@@ -416,14 +479,25 @@ export class BedrockAutoButton {
     }
     if (this.mode === "right") {
       if (this.usingItem || now < this.useUntil) { this.idleReason = "attack"; return {}; }
+      // Holding right in the air uses the item once (eat, draw a bow) and keeps it in use.
+      if (!target && this.useRequested) { this.idleReason = "attack"; return {}; }
       const p = target?.position ?? { x: 0, y: 0, z: 0 };
-      return { flags: { item_interact: true, start_using_item: !this.useRequested }, transaction: {
-        legacy: { legacy_request_id: 0 }, actions: [], data: {
+      // Geyser handles block/air clicks only as their own InventoryTransaction
+      // packet (like the vanilla client); inside PlayerAuthInput it only
+      // accepts break_block and ignores everything else.
+      const sent = this.sender.packet("inventory_transaction", { transaction: { legacy: { legacy_request_id: 0 }, transaction_type: "item_use", actions: [],
+        transaction_data: {
           action_type: target ? "click_block" : "click_air", trigger_type: "player_input", block_position: p,
           face: target?.face ?? 0, hotbar_slot: hand.slot, hand: "main_hand", held_item: hand.item,
           player_pos: view.position, click_pos: target ? { x: target.point.x - p.x, y: target.point.y - p.y, z: target.point.z - p.z } : { x: 0, y: 0, z: 0 },
-          block_runtime_id: target?.runtime ?? 0, client_prediction: "failure", client_cooldown_state: "off",
-        } }, sent: () => { this.useUntil = now + 200; this.useRequested = true; this.lastUseHand = hand; } };
+          block_runtime_id: target?.runtime ?? 0, client_prediction: "success", client_cooldown_state: "off",
+        } } });
+      if (sent) {
+        // Vanilla repeats a held right click every 4 ticks; Geyser drops repeats within 110ms.
+        this.useUntil = now + 200; this.useRequested = true; this.lastUseHand = hand; this.activity.use++;
+      }
+      this.idleReason = "attack";
+      return {};
     }
     const actions: object[] = [];
     if (this.mining && (!target || key(this.mining.position) !== key(target.position) || this.mining.runtime !== target.runtime)) {
@@ -486,7 +560,7 @@ export class BedrockAutoButton {
         try {
           return this.sender.packet("inventory_transaction", { transaction: { legacy: { legacy_request_id: 0 }, actions: [], transaction_type: "item_use",
             transaction_data: { action_type: "click_block", trigger_type: "player_input", block_position: p, face: target.face,
-              hotbar_slot: hand.slot, held_item: hand.item, player_pos: view.position,
+              hotbar_slot: hand.slot, hand: "main_hand", held_item: hand.item, player_pos: view.position,
               click_pos: { x: target.point.x - p.x, y: target.point.y - p.y, z: target.point.z - p.z },
               block_runtime_id: target.runtime, client_prediction: "failure", client_cooldown_state: "off" } } });
         } finally { if (crouch) this.sender.setSneak(true, true); }

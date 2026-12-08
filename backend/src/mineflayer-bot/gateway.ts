@@ -15,6 +15,8 @@ function text(value: unknown): string {
 }
 
 /** Face vectors by protocol face id: bottom, top, north, south, west, east. */
+/** Blocks without collision that the crosshair still targets (not air or fluids). */
+const OUTLINE_ONLY = (name: string) => !/^(air|cave_air|void_air|water|lava|bubble_column|light|structure_void|moving_piston)$/.test(name);
 const FACES = [new Vec3(0, -1, 0), new Vec3(0, 1, 0), new Vec3(0, 0, -1), new Vec3(0, 0, 1), new Vec3(-1, 0, 0), new Vec3(1, 0, 0)];
 /** minecraft-data entity categories that a left click should hit. */
 const ATTACKABLE = new Set(["hostile", "mob", "animal", "passive", "ambient", "water_creature"]);
@@ -189,7 +191,7 @@ export class MineflayerGateway implements GameGateway {
       // The ray result carries the looked-at face and hit point. Using them
       // (instead of Mineflayer's default top face) is what makes placing and
       // breaking work on the block the bot is actually looking at.
-      const block = this.cursorBlock(4.5);
+      const block = this.cursorBlock(4.5, this.cfg.auto_button === "right");
       const face = block ? FACES[block.face ?? 1] ?? FACES[1] : null;
       this.watchedTarget = block?.position ?? null;
       this.buttonStats.target = block ? `${block.name} bei ${block.position.x},${block.position.y},${block.position.z}` : "";
@@ -272,11 +274,21 @@ export class MineflayerGateway implements GameGateway {
    * Mineflayer's blockAtCursor returns null whenever pitch or yaw is exactly 0
    * (a bot looking straight ahead) and casts from head height instead of eye
    * height, so held clicks only swung the arm. */
-  private cursorBlock(maxDistance: number): (NonNullable<ReturnType<Bot["blockAt"]>> & { face?: number; intersect?: Vec3 }) | null {
+  private cursorBlock(maxDistance: number, outlines = false): (NonNullable<ReturnType<Bot["blockAt"]>> & { face?: number; intersect?: Vec3 }) | null {
     const entity = this.bot.entity;
     const eye = entity.position.offset(0, (entity as { eyeHeight?: number }).eyeHeight ?? 1.62, 0);
     const dir = new Vec3(-Math.sin(entity.yaw) * Math.cos(entity.pitch), Math.sin(entity.pitch), -Math.cos(entity.yaw) * Math.cos(entity.pitch)).normalize();
-    return this.bot.world.raycast(eye, dir, maxDistance) as (NonNullable<ReturnType<Bot["blockAt"]>> & { face?: number; intersect?: Vec3 }) | null;
+    type Hit = NonNullable<ReturnType<Bot["blockAt"]>> & { face?: number; intersect?: Vec3 };
+    if (!outlines) return this.bot.world.raycast(eye, dir, maxDistance) as Hit | null;
+    // Vanilla aims at outline shapes: a cobweb, grass or a flower is clicked
+    // although it has no collision box (placing then goes against its face).
+    return this.bot.world.raycast(eye, dir, maxDistance, ((block: Hit & { shapes?: number[][] }, iter: { intersect(shapes: number[][], at: Vec3): { face: number; pos: Vec3 } | null }) => {
+      const shapes = block.shapes?.length ? block.shapes : OUTLINE_ONLY(block.name) ? [[0, 0, 0, 1, 1, 1]] : [];
+      const hit = shapes.length ? iter.intersect(shapes, block.position) : null;
+      if (!hit) return false;
+      block.face = hit.face; block.intersect = hit.pos;
+      return true;
+    }) as never) as Hit | null;
   }
 
   /** Only living mobs. Mineflayer's own entityAtCursor also returns dropped
