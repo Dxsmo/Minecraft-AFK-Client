@@ -186,6 +186,14 @@ describe("Bedrock automation with the installed wire codec", () => {
     expect(Array.from({ length: 9 }, (_, i) => palette[i]?.name ?? "custom")).toEqual(expected);
   });
 
+  it("aims at a cobweb in front like the vanilla crosshair (no collision box, but an outline)", () => {
+    const { sender, packets, held, registry } = mouse("1.26.60", "left");
+    const web = Object.entries(registry.blocksByRuntimeId).find(([, b]: any) => b.stateId === registry.blocksByName.web.defaultState)!;
+    held.onUpdateBlock({ position: { x: 0, y: 70, z: 1 }, block_runtime_id: Number(web[0]) >>> 0 });
+    sender.tickInput();
+    expect(packets.at(-1)!.params.block_action).toEqual([expect.objectContaining({ action: "start_break", position: { x: 0, y: 70, z: 1 }, face: 2 })]);
+  });
+
   it("reports why a held button stays idle (missing world data) instead of failing silently", async () => {
     const test = setup("1.26.60");
     const warnings: string[] = [];

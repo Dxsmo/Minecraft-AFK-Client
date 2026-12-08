@@ -191,7 +191,8 @@ export class MineflayerGateway implements GameGateway {
       // The ray result carries the looked-at face and hit point. Using them
       // (instead of Mineflayer's default top face) is what makes placing and
       // breaking work on the block the bot is actually looking at.
-      const block = this.cursorBlock(4.5, this.cfg.auto_button === "right");
+      // Like the vanilla crosshair (left and right): cobwebs, grass, flowers count.
+      const block = this.cursorBlock(4.5, true);
       const face = block ? FACES[block.face ?? 1] ?? FACES[1] : null;
       this.watchedTarget = block?.position ?? null;
       this.buttonStats.target = block ? `${block.name} bei ${block.position.x},${block.position.y},${block.position.z}` : "";

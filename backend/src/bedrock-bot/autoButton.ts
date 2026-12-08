@@ -55,6 +55,8 @@ export function dimensionId(value: unknown): number {
   const name = String(value ?? "").replace(/^minecraft:/, "").toLowerCase();
   return name === "nether" ? 1 : name === "end" || name === "the_end" ? 2 : 0;
 }
+/** Blocks without collision that the crosshair still targets (not air, fluids or invisible markers). */
+const OUTLINE_ONLY = (name: string) => !/^(air|cave_air|void_air|water|flowing_water|lava|flowing_lava|bubble_column|light_block.*|light|structure_void|moving_block)$/.test(name);
 const finite = (p: any): p is Vec => p && [p.x, p.y, p.z].every(Number.isFinite);
 /** minecraft-data entity categories a left/right click may target. */
 const ATTACKABLE = new Set(["hostile", "mob", "animal", "passive", "ambient", "water_creature"]);
@@ -394,11 +396,15 @@ export class BedrockAutoButton {
       if (!section) { this.idleReason = `Weltdaten fehlen bei Block ${id} (Abschnitt ${key(chunk(p))})`; return undefined; }
       const runtime = section.length ? section[((p.x & 15) << 8) | ((p.z & 15) << 4) | (p.y & 15)] : this.air;
       const data = this.registry.blocksByRuntimeId[runtime] ?? this.registry.blocksByRuntimeId[runtime | 0];
-      if (!data) { this.idleReason = `unbekannte Block-ID ${runtime} bei ${id}`; return undefined; }
-      const block = this.Block.fromStateId(data.stateId, 0);
-      const hits = (block.shapes ?? []).map((s: number[]) => intersect(o, d,
+      // Server-defined (custom) blocks are real blocks: aim at them as full cubes.
+      const block = data ? this.Block.fromStateId(data.stateId, 0)
+        : { name: `Server-Block ${runtime}`, shapes: [[0, 0, 0, 1, 1, 1]], digTime: () => 1000 };
+      // The crosshair aims at outline shapes too: a cobweb, grass or a flower
+      // is clicked although it has no collision box (like the vanilla client).
+      const shapes: number[][] = block.shapes?.length ? block.shapes : OUTLINE_ONLY(block.name) ? [[0, 0, 0, 1, 1, 1]] : [];
+      const hits = shapes.map((s: number[]) => intersect(o, d,
         { x: p.x + s[0], y: p.y + s[1], z: p.z + s[2] }, { x: p.x + s[3], y: p.y + s[4], z: p.z + s[5] }))
-        .filter((h: any) => h && h.distance <= 5).sort((a: any, b: any) => a.distance - b.distance);
+        .filter((h): h is { distance: number; face: number } => !!h && h.distance <= 5).sort((a, b) => a.distance - b.distance);
       if (hits.length) { const hit = hits[0]; return { block, position: p, runtime, ...hit,
         point: { x: o.x + d.x * hit.distance, y: o.y + d.y * hit.distance, z: o.z + d.z * hit.distance } }; }
     }
