@@ -42,57 +42,10 @@ export class MineflayerGateway implements GameGateway {
   private cfg: BehaviorConfig = {};
   private buttonBusy = false;
   private nextButton = 0;
-  /** Console line once a minute while the held button achieves nothing. */
-  report?: (message: string) => void;
-  private buttonStats = this.freshStats();
-  private buttonReportAt = 0;
-  private watchedTarget: Vec3 | null = null;
   private digSequence = 0;
   private cancelDig: (() => void) | null = null;
 
-  constructor(private bot: Bot) {
-    // Placing: a neighbour of the looked-at block turns from air into a block.
-    // (Breaking is confirmed separately: Mineflayer sets air locally itself.)
-    bot.on?.("blockUpdate", (oldBlock: { type?: number; position?: Vec3 } | null, newBlock: { type?: number; position?: Vec3 } | null) => {
-      const position = newBlock?.position ?? oldBlock?.position;
-      if (!position || !this.watchedTarget || this.cfg.auto_button !== "right" || oldBlock?.type !== 0 || !newBlock?.type) return;
-      if (Math.abs(position.x - this.watchedTarget.x) + Math.abs(position.y - this.watchedTarget.y) + Math.abs(position.z - this.watchedTarget.z) === 1) this.buttonStats.changes++;
-    });
-  }
-
-  private freshStats() {
-    return { idle: new Map<string, number>(), digs: 0, done: 0, reverted: 0, errors: 0, lastError: "", uses: 0, swings: 0, attacks: 0, changes: 0, target: "", digMs: 0 };
-  }
-
-  private buttonIdle(reason: string): void { this.buttonStats.idle.set(reason, (this.buttonStats.idle.get(reason) ?? 0) + 1); }
-
-  private reportButton(now: number): void {
-    const mode = this.cfg.auto_button;
-    if (!this.report || !mode || mode === "off") { this.buttonStats = this.freshStats(); this.buttonReportAt = now - 40_000; return; }
-    if (now - this.buttonReportAt < 60_000) return;
-    const s = this.buttonStats;
-    this.buttonReportAt = now; this.buttonStats = this.freshStats();
-    if (s.changes > 0 || s.attacks > 0) return;
-    const idle = [...s.idle].sort((a, b) => b[1] - a[1]).map(([reason, count]) => `${reason} ×${count}`).join(", ");
-    const pos = this.bot.entity?.position, eye = this.bot.entity;
-    this.report(`Auto-Button (${mode}) Java tut nichts sichtbar: Ziel ${s.target || "keins"}; `
-      + (mode === "right" ? `Rechtsklicks ${s.uses}; platzierte Blöcke 0` : `Abbau gestartet ${s.digs} (Abbauzeit laut Bot ${(s.digMs / 1000).toFixed(2)}s, am Boden ${this.bot.entity?.onGround}), fertig gemeldet ${s.done}, vom Server zurückgesetzt ${s.reverted}, Fehler ${s.errors}${s.lastError ? ` (${s.lastError})` : ""}, nur Schwingen ${s.swings}`)
-      + `; Pausen: ${idle || "keine"}; Position ${pos ? [pos.x, pos.y, pos.z].map(n => n.toFixed(1)).join(",") : "?"}, Yaw ${eye?.yaw?.toFixed(2)}, Pitch ${eye?.pitch?.toFixed(2)}; ${this.describeWorld()}`);
-  }
-
-  /** Whether Mineflayer has the world around the bot at all. */
-  private describeWorld(): string {
-    try {
-      const entity = this.bot.entity, world = this.bot.world as unknown as { getColumns?(): unknown[]; getColumnAt?(pos: Vec3): unknown };
-      const game = this.bot.game as unknown as { dimension?: string; minY?: number; height?: number };
-      const eye = entity.position.offset(0, (entity as { eyeHeight?: number }).eyeHeight ?? 1.62, 0);
-      const dir = new Vec3(-Math.sin(entity.yaw) * Math.cos(entity.pitch), Math.sin(entity.pitch), -Math.cos(entity.yaw) * Math.cos(entity.pitch));
-      const ray = [1, 2, 3, 4].map(d => this.bot.blockAt(eye.plus(dir.scaled(d)))?.name ?? "null").join("/");
-      return `Welt: Dimension ${game.dimension}, minY ${game.minY}, Höhe ${game.height}, Chunks geladen ${world.getColumns?.().length ?? "?"}, `
-        + `Chunk am Bot ${world.getColumnAt?.(entity.position) ? "ja" : "nein"}, unter den Füßen ${this.bot.blockAt(entity.position.offset(0, -1, 0))?.name ?? "null"}, `
-        + `im Blick 1–4 Blöcke ${ray}, am Boden ${entity.onGround}, Fahrzeug ${(this.bot as { vehicle?: { name?: string } | null }).vehicle?.name ?? "keins"}`;
-    } catch (err) { return `Welt: ${err instanceof Error ? err.message : String(err)}`; }
-  }
+  constructor(private bot: Bot) {}
 
   private identity(window: Window): string {
     let id = this.windows.get(window);
@@ -180,11 +133,9 @@ export class MineflayerGateway implements GameGateway {
   /** Vanilla-like repeat intervals; no overlapping digs/use operations and no
    * background clicks into an automation or manually opened container. */
   async tickButton(now = Date.now()): Promise<void> {
-    this.reportButton(now);
     if (!this.cfg.auto_button || this.cfg.auto_button === "off" || now < this.nextButton) return;
     if (this.buttonBusy) return;
-    if (this.bot.currentWindow) return this.buttonIdle("Menü offen");
-    if (!this.bot.entity || this.bot._client.state !== "play") return this.buttonIdle("nicht im Spiel");
+    if (this.bot.currentWindow || !this.bot.entity || this.bot._client.state !== "play") return;
     this.nextButton = now + 250;
     this.buttonBusy = true;
     try {
@@ -194,36 +145,21 @@ export class MineflayerGateway implements GameGateway {
       // Like the vanilla crosshair (left and right): cobwebs, grass, flowers count.
       const block = this.cursorBlock(4.5, true);
       const face = block ? FACES[block.face ?? 1] ?? FACES[1] : null;
-      this.watchedTarget = block?.position ?? null;
-      this.buttonStats.target = block ? `${block.name} bei ${block.position.x},${block.position.y},${block.position.z}` : "";
-      if (!block) this.buttonIdle("kein Block in 4,5 Blöcken");
       if (this.cfg.auto_button === "right") {
         if (block && face) {
           const hit = block.intersect ? block.intersect.minus(block.position) : new Vec3(0.5, 0.5, 0.5);
           const cursor = new Vec3(clamp01(hit.x), clamp01(hit.y), clamp01(hit.z));
-          this.buttonStats.uses++;
           await this.placeOn(block, block.face ?? 1, face, cursor);
-        } else if (!this.bot.usingHeldItem) { this.buttonStats.uses++; this.bot.activateItem(); }
+        } else if (!this.bot.usingHeldItem) this.bot.activateItem();
       } else {
         const entity = this.attackTarget(block);
-        if (entity) { this.bot.attack(entity); this.buttonStats.attacks++; this.nextButton = now + 625; }
+        if (entity) { this.bot.attack(entity); this.nextButton = now + 625; }
         // "ignore": the bot never turns its head; it mines exactly the block
         // it already looks at (a held click must not change the view).
         else if (block && face && this.bot.canDigBlock(block)) {
-          this.buttonStats.digs++;
-          try { this.buttonStats.digMs = this.bot.digTime(block); } catch { /* diagnostics only */ }
-          const position = block.position.clone(), stats = this.buttonStats;
-          try {
-            if (!await this.digLooked(block, block.face ?? 1)) return;
-            stats.done++;
-            // Mineflayer marks the block air locally; only the server's state counts.
-            setTimeout(() => { if (this.bot.blockAt(position)?.type) stats.reverted++; else stats.changes++; }, 1500);
-          }
-          catch (err) { this.buttonStats.errors++; this.buttonStats.lastError = err instanceof Error ? err.message : String(err); this.nextButton = Date.now() + 1000; }
-        } else {
-          if (block) this.buttonIdle(`${block.name} nicht abbaubar/zu weit`);
-          this.buttonStats.swings++; this.bot.swingArm("right");
-        }
+          // An unbreakable block (infinite dig time) is retried after a pause.
+          try { await this.digLooked(block, block.face ?? 1); } catch { this.nextButton = Date.now() + 1000; }
+        } else this.bot.swingArm("right");
       }
     } finally { this.buttonBusy = false; }
   }
@@ -311,8 +247,7 @@ export class MineflayerGateway implements GameGateway {
   }
 
   transition(): void { this.cancelDig?.(); this.bot.stopDigging?.(); this.nextButton = 0; }
-  suspendButton(reason = "Automatik hat Vorrang"): void {
-    if (this.cfg.auto_button && this.cfg.auto_button !== "off") { this.buttonIdle(reason); this.reportButton(Date.now()); }
+  suspendButton(): void {
     this.cancelDig?.();
     if (this.bot.targetDigBlock) this.bot.stopDigging();
     if (this.bot.usingHeldItem) this.bot.deactivateItem();

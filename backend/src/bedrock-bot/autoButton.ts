@@ -1,7 +1,6 @@
 import { createRequire } from "node:module";
 import type { BotSender, InputFrame, PlayerView } from "./send.js";
 import type { BedrockInventory } from "./inventory.js";
-import { emit } from "./protocol.js";
 
 const require = createRequire(import.meta.url);
 type Vec = { x: number; y: number; z: number };
@@ -152,17 +151,6 @@ export class BedrockAutoButton {
    * chunks; an unsolicited subchunk_request makes it stop processing the
    * session (no command answers, then "RakNet transport closed (reason 22)"). */
   private subchunkRequests = false;
-  /** Why the held button did nothing, reported while it stays idle. */
-  private idleReason = "";
-  private activeAt = 0;
-  private reportedAt = 0;
-  private chunkStats = { received: 0, stored: 0, lastCount: null as unknown, lastLength: 0, lastError: "", lastHead: "" };
-  private hashedIds: unknown = null;
-  private customBlocks = 0;
-  private customNames = "";
-  private activity = { start: 0, cont: 0, predict: 0, use: 0, changes: 0, serverBreak: 0 };
-  private activityAt = 0;
-  private lastTarget: { label: string; position: Vec } | null = null;
 
   constructor(private sender: BotSender, private inventory: BedrockInventory, private version: string) {}
 
@@ -177,8 +165,6 @@ export class BedrockAutoButton {
     this.flushRelease();
     if (this.mining) this.sender.queueBlockAction({ action: "abort_break", position: this.mining.position, face: this.mining.face });
     this.mode = mode; this.mining = null; this.useUntil = 0; this.useRequested = false;
-    this.activeAt = Date.now(); this.reportedAt = 0; this.activityAt = Date.now();
-    this.activity = { start: 0, cont: 0, predict: 0, use: 0, changes: 0, serverBreak: 0 };
     if (mode === "off") this.pending.clear();
     else if (!this.registry && this.startGameData) this.initializeRegistry();
   }
@@ -209,7 +195,6 @@ export class BedrockAutoButton {
     this.reset(packet.dimension ?? 0);
     this.subchunkRequests = false;
     this.startGameData = { itemstates: packet.itemstates, block_network_ids_are_hashes: packet.block_network_ids_are_hashes, block_properties: packet.block_properties };
-    this.hashedIds = packet.block_network_ids_are_hashes;
     this.registry = undefined; this.Block = undefined;
     if (this.mode !== "off") this.initializeRegistry();
   }
@@ -225,13 +210,7 @@ export class BedrockAutoButton {
     this.Block = require("prismarine-block")(this.registry);
     if (!this.startGameData?.block_network_ids_are_hashes) {
       const palette = runtimePalette(this.registry.blockStates ?? [], this.registry.blocksByRuntimeId, this.startGameData?.block_properties);
-      if (palette) {
-        this.registry.blocksByRuntimeId = palette;
-        this.customBlocks = (this.startGameData.block_properties as unknown[]).length;
-        this.customNames = (this.startGameData.block_properties as Array<{ name?: string; state?: unknown }>)
-          .filter(entry => typeof entry?.name === "string" && !entry.name.startsWith("minecraft:"))
-          .map(entry => `${entry.name}×${customStateCount(entry.state)}`).join(", ");
-      }
+      if (palette) this.registry.blocksByRuntimeId = palette;
     }
     const air = (Object.entries(this.registry.blocksByRuntimeId) as [string, any][])
       .find(([, block]) => block.stateId === this.registry.blocksByName.air.defaultState);
@@ -268,9 +247,6 @@ export class BedrockAutoButton {
     if (!Number.isInteger(packet.x) || !Number.isInteger(packet.z)) return;
     if (packet.dimension != null && dimensionId(packet.dimension) !== this.dimension) return;
     const count = packet.sub_chunk_count;
-    this.chunkStats.received++; this.chunkStats.lastCount = count;
-    this.chunkStats.lastLength = Buffer.isBuffer(packet.payload) ? packet.payload.length : -1;
-    if (Buffer.isBuffer(packet.payload)) this.chunkStats.lastHead = packet.payload.subarray(0, 8).toString("hex");
     // -1/-2 (also read as unsigned 0xFFFFFFFF/0xFFFFFFFE): the client must request sections.
     if (count === -1 || count === -2 || count === 0xffffffff || count === 0xfffffffe) { this.subchunkRequests = true; return; }
     if (packet.cache_enabled || !Buffer.isBuffer(packet.payload)) return;
@@ -293,22 +269,17 @@ export class BedrockAutoButton {
         const p = { x: packet.x, y, z: packet.z };
         if (this.nearby(p)) decoded.push([key(p), new Uint32Array()]);
       }
-      this.chunkStats.stored++;
       for (const [id, data] of decoded) {
         this.sections.set(id, data); this.pending.delete(id);
         for (const [blockId, update] of this.airUpdates) if (key(chunk(update.position)) === id) this.airUpdates.delete(blockId);
       }
       for (const [id] of this.sections) { const [x, y, z] = id.split(",").map(Number); if (!this.nearby({ x, y, z })) this.sections.delete(id); }
-    } catch (err) {
-      // Leave existing authoritative sections unchanged on malformed data.
-      this.chunkStats.lastError = err instanceof Error ? err.message : String(err);
-    }
+    } catch { /* Leave existing authoritative sections unchanged on malformed data. */ }
   }
 
   /** Geyser answers an accepted start_break with a block_start_break level event. */
   onLevelEvent(packet: any): void {
     if (!/^block_(start|stop)_break$/.test(String(packet?.event))) return;
-    this.activity.serverBreak++;
     // Geyser's start event carries the real break progress per tick (65535 = 1).
     const p = packet.position, data = Number(packet.data);
     if (packet.event === "block_start_break" && this.mining && finite(p) && data > 0
@@ -319,8 +290,6 @@ export class BedrockAutoButton {
 
   onUpdateBlock(packet: any): void {
     if (!finite(packet.position) || (packet.layer ?? 0) !== 0) return;
-    const t = this.lastTarget?.position;
-    if (t && Math.abs(packet.position.x - t.x) + Math.abs(packet.position.y - t.y) + Math.abs(packet.position.z - t.z) <= 1) this.activity.changes++;
     const id = key(chunk(packet.position));
     let section = this.sections.get(id);
     if (section && Number.isInteger(packet.block_runtime_id)) {
@@ -393,7 +362,7 @@ export class BedrockAutoButton {
       const p = { x: Math.floor(o.x + d.x * distance), y: Math.floor(o.y + d.y * distance), z: Math.floor(o.z + d.z * distance) };
       const id = key(p); if (visited.has(id)) continue; visited.add(id);
       const section = this.sections.get(key(chunk(p)));
-      if (!section) { this.idleReason = `Weltdaten fehlen bei Block ${id} (Abschnitt ${key(chunk(p))})`; return undefined; }
+      if (!section) return undefined;
       const runtime = section.length ? section[((p.x & 15) << 8) | ((p.z & 15) << 4) | (p.y & 15)] : this.air;
       const data = this.registry.blocksByRuntimeId[runtime] ?? this.registry.blocksByRuntimeId[runtime | 0];
       // Server-defined (custom) blocks are real blocks: aim at them as full cubes.
@@ -412,75 +381,16 @@ export class BedrockAutoButton {
   }
 
   tick(now: number): InputFrame {
-    this.idleReason = "";
-    const frame = this.input(now);
-    if (this.mode === "off") return frame;
-    for (const action of (frame.blockActions ?? []) as Array<{ action?: string }>) {
-      if (action.action === "start_break") this.activity.start++;
-      else if (action.action === "continue_break") this.activity.cont++;
-      else if (action.action === "predict_break") this.activity.predict++;
-    }
-    this.reportActivity(now);
-    if (frame.blockActions?.length || frame.transaction || this.idleReason === "attack") this.activeAt = now;
-    else if (this.idleReason && now - this.activeAt >= 15_000 && now - this.reportedAt >= 60_000) {
-      this.reportedAt = now;
-      emit({ type: "warning", message: `Auto-Button (${this.mode}) tut nichts: ${this.idleReason}; ${this.describe()}` });
-    }
-    return frame;
-  }
-
-  /** Clicks are sent but the server changes nothing: say what was sent. */
-  private reportActivity(now: number): void {
-    if (now - this.activityAt < 60_000) return;
-    const a = this.activity;
-    this.activityAt = now; this.activity = { start: 0, cont: 0, predict: 0, use: 0, changes: 0, serverBreak: 0 };
-    if (a.changes > 0 || a.start + a.cont + a.predict + a.use === 0) return;
-    emit({ type: "warning", message: `Auto-Button (${this.mode}) Bedrock sendet, aber der Server ändert nichts: Ziel ${this.lastTarget?.label ?? "keins (Luft)"}`
-      + `${this.mining ? `, Abbauzeit ${(this.mining.duration / 1000).toFixed(1)}s` : ""}; in 60s gesendet: Abbau-Start ${a.start}, weiter ${a.cont}, fertig ${a.predict}, Rechtsklicks ${a.use}; `
-      + `Blockänderungen am Ziel 0; Abbau-Bestätigungen vom Server ${a.serverBreak}; Hand ${JSON.stringify(this.inventory.mouseHand?.item?.network_id ?? null)}; ${this.describe()}` });
-  }
-
-  private describe(): string {
-    const view = this.sender.playerView, c = this.chunkStats;
-    const look = view ? `Position ${[view.position.x, view.position.y, view.position.z].map(n => n.toFixed(1)).join(",")}, Blick ${[view.direction.x, view.direction.y, view.direction.z].map(n => n.toFixed(2)).join(",")}` : "Position unbekannt";
-    return `${look}; Dimension ${this.dimension}; Chunks empfangen ${c.received}, gespeichert ${c.stored}, letzte Abschnittszahl ${String(c.lastCount)}, `
-      + `Länge ${c.lastLength}, Anfang ${c.lastHead || "–"}${c.lastError ? `, Fehler: ${c.lastError}` : ""}; Abschnitte ${this.sections.size}; `
-      + `Hash-IDs ${String(this.hashedIds)}; eigene Server-Blöcke ${this.customBlocks}${this.customNames ? ` (${this.customNames})` : ""}; Block am Kopf ${view ? this.blockName(view.position) : "?"}; `
-      + `unter den Füßen ${view ? this.blockName({ x: view.position.x, y: view.position.y - 2.62, z: view.position.z }) : "?"}; im Blick ${view ? this.rayNames(view) : "?"}; Registry ${this.registry ? "ok" : "fehlt"}`;
-  }
-
-  /** Distinct blocks along the view ray up to 5 blocks, with their positions. */
-  private rayNames(view: PlayerView): string {
-    const out: string[] = []; const seen = new Set<string>();
-    for (let d = 0.25; d <= 5; d += 0.25) {
-      const p = { x: view.position.x + view.direction.x * d, y: view.position.y + view.direction.y * d, z: view.position.z + view.direction.z * d };
-      const id = key({ x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) });
-      if (seen.has(id)) continue; seen.add(id);
-      out.push(`${this.blockName(p)}@${id}`);
-    }
-    return out.join(" / ");
-  }
-
-  private blockName(p: Vec): string {
-    const b = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) };
-    const section = this.sections.get(key(chunk(b)));
-    if (!section || !this.registry) return "unbekannt";
-    const runtime = section.length ? section[((b.x & 15) << 8) | ((b.z & 15) << 4) | (b.y & 15)] : this.air;
-    return (this.registry.blocksByRuntimeId[runtime] ?? this.registry.blocksByRuntimeId[runtime | 0])?.name ?? `ID ${runtime}`;
-  }
-
-  private input(now: number): InputFrame {
-    if (!this.flushRelease()) { this.idleReason = "Loslassen noch nicht gesendet"; return {}; }
+    if (!this.flushRelease()) return {};
     const view = this.sender.playerView;
-    if (!view || !this.registry) { this.idleReason = !view ? "eigene Position unbekannt" : "Block-Registry fehlt"; return {}; }
+    if (!view || !this.registry) return {};
     if (this.mode === "off") { if (now <= this.worldLookupUntil) this.requestSections(view, now); return {}; }
     this.requestSections(view, now);
     const hand = this.inventory.mouseHand;
-    if (!hand || this.inventory.mouseBlocked) { this.idleReason = !hand ? "Item in der Hand unbekannt (Inventar nicht synchronisiert)" : "Menü offen oder Inventar wird synchronisiert"; return {}; }
+    if (!hand || this.inventory.mouseBlocked) return {};
     const target = this.target(view);
     // Unknown world data cannot safely become a click through a wall.
     if (target === undefined) return {};
-    this.lastTarget = target ? { label: `${target.block.name} bei ${key(target.position)}`, position: target.position } : null;
     // Only living mobs are click targets. Attacking XP orbs, arrows or items
     // (e.g. at a skeleton spawner) makes the Java server kick the player.
     const entity = [...this.entities.values()].filter(entity => ATTACKABLE.has(String(this.registry.entitiesByName?.[entity.kind]?.type ?? "")))
@@ -490,7 +400,6 @@ export class BedrockAutoButton {
       .filter(({ hit }) => hit && hit.distance <= 3 && hit.distance < (target?.distance ?? 5))
       .sort((a, b) => a.hit!.distance - b.hit!.distance)[0];
     if (entity) {
-      this.idleReason = "attack";
       if (now >= this.lastAttack && this.sender.packet("inventory_transaction", { transaction: { legacy: { legacy_request_id: 0 }, actions: [], transaction_type: "item_use_on_entity",
         transaction_data: { entity_runtime_id: entity.entity.runtime, action_type: this.mode === "left" ? "attack" : "interact",
           hotbar_slot: hand.slot, hand: "main_hand", held_item: hand.item, player_pos: view.position, click_pos: { x: 0, y: entity.entity.height / 2, z: 0 } } } })) this.lastAttack = now + (this.mode === "left" ? 500 : 200);
@@ -501,9 +410,9 @@ export class BedrockAutoButton {
       return {};
     }
     if (this.mode === "right") {
-      if (this.usingItem || now < this.useUntil) { this.idleReason = "attack"; return {}; }
+      if (this.usingItem || now < this.useUntil) return {};
       // Holding right in the air uses the item once (eat, draw a bow) and keeps it in use.
-      if (!target && this.useRequested) { this.idleReason = "attack"; return {}; }
+      if (!target && this.useRequested) return {};
       const p = target?.position ?? { x: 0, y: 0, z: 0 };
       // Geyser handles block/air clicks only as their own InventoryTransaction
       // packet (like the vanilla client); inside PlayerAuthInput it only
@@ -517,9 +426,8 @@ export class BedrockAutoButton {
         } } });
       if (sent) {
         // Vanilla repeats a held right click every 4 ticks; Geyser drops repeats within 110ms.
-        this.useUntil = now + 200; this.useRequested = true; this.lastUseHand = hand; this.activity.use++;
+        this.useUntil = now + 200; this.useRequested = true; this.lastUseHand = hand;
       }
-      this.idleReason = "attack";
       return {};
     }
     const actions: object[] = [];
@@ -540,7 +448,6 @@ export class BedrockAutoButton {
       }
       actions.push({ ...action, action: "continue_break" });
     }
-    if (!actions.length) this.idleReason = "kein Block im Blickfeld (Luft bis 5 Blöcke)";
     return actions.length ? { blockActions: actions } : {};
   }
 

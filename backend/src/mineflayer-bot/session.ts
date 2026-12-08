@@ -31,7 +31,6 @@ export function startMineflayer(config: Config, emit: BotOutput, ended: (code: n
   };
   const bot = mineflayer.createBot(options as unknown as BotOptions);
   const gateway = new MineflayerGateway(bot);
-  gateway.report = message => emit({ type: "warning", message });
   // Mineflayer applies login/respawn data first and then emits "game";
   // repair the world height there, before any chunk column is created.
   let dimensionId: unknown;
@@ -91,7 +90,7 @@ export function startMineflayer(config: Config, emit: BotOutput, ended: (code: n
       if (closed) return;
       // Heartbeats confirm a completed behavior pass, not just a live timer.
       if (Date.now() - lastHeartbeat >= 15_000) { lastHeartbeat = Date.now(); emit({ type: "heartbeat" }); }
-      if (behaviors.ownsInteraction || bot.currentWindow) gateway.suspendButton(bot.currentWindow ? "Menü offen" : "Befehl/AutoSell/Spawner läuft");
+      if (behaviors.ownsInteraction || bot.currentWindow) gateway.suspendButton();
       else void gateway.tickButton().catch(warn);
     })().catch(warn).finally(() => { busy = false; });
   }, 50);
