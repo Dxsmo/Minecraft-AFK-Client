@@ -454,6 +454,8 @@ body {
     display: flex;
     flex-direction: column;
     gap: 0.75rem;
+    width: 100%;
+    margin-inline: auto;
   }
   /* Exchange screen space between the console and earnings without page scrolling. */
   .account-console-page {
@@ -511,36 +513,38 @@ body {
     flex-grow: 1;
     gap: 0.5rem;
   }
-  /* Quick buttons (homes, TPA) beside the console. On wide screens they sit in
-     the free space left of the content column; otherwise the console column
-     makes room for them. Hidden on compact layouts. */
+  /* Quick buttons (homes, TPA) beside the console. On wide screens the page is
+     a centred column (heading, tabs, console, settings) and the quick buttons
+     sit in the free space to its left, starting at the console's top edge.
+     Otherwise the console column makes room for them. Hidden on compact layouts. */
   .account-console-tab { position: relative; }
-  .account-console-tab[data-quick-actions="true"] { padding-left: calc(15.5rem + 1.25rem); }
+  .account-console-tab[data-quick-actions="true"] { padding-left: calc(17rem + 1.25rem); }
   .quick-actions {
     position: absolute;
     top: 0;
     bottom: 0;
     left: 0;
-    width: 15.5rem;
+    width: 17rem;
     display: flex;
     flex-direction: column;
-    gap: 1.5rem;
+    gap: 1.75rem;
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 0 2px 2px 0;
     scrollbar-width: thin;
   }
-  /* Sidebar 240px + padding 48px + content 72rem + two 15.5rem columns with gaps. */
-  @media (min-width: 1992px) {
+  /* Sidebar 240px + padding 48px + 55rem column + two 18rem gutters with gaps. */
+  @media (min-width: 1800px) {
+    .account-detail-page { max-width: 55rem; }
     .account-console-tab[data-quick-actions="true"] { padding-left: 0; }
-    .quick-actions { left: auto; right: calc(100% + 1.75rem); }
+    .quick-actions { left: auto; right: calc(100% + 2rem); width: 18rem; }
   }
   .quick-heading {
     display: flex;
     align-items: center;
     gap: 0.55rem;
-    margin: 0 0 0.65rem 0.15rem;
-    font-size: 0.95rem;
+    margin: 0 0 0.75rem 0.15rem;
+    font-size: 1.05rem;
     font-weight: 600;
     line-height: 1.3;
     color: var(--text);
@@ -559,11 +563,11 @@ body {
     display: flex;
     align-items: center;
     width: 100%;
-    min-height: 36px;
-    padding: 0.5rem 0.8rem;
-    border-radius: 0.65rem;
-    font-size: 0.8rem;
-    font-weight: 500;
+    min-height: 42px;
+    padding: 0.6rem 0.95rem;
+    border-radius: 0.75rem;
+    font-size: 0.875rem;
+    font-weight: 600;
     text-align: left;
     color: var(--text);
     cursor: pointer;
@@ -581,15 +585,15 @@ body {
   }
   .quick-home:disabled, .quick-chip:disabled, .quick-add-button:disabled { opacity: 0.45; cursor: not-allowed; }
   .quick-empty { padding: 0 0.15rem; font-size: 0.72rem; line-height: 1.45; color: var(--text-subtle); }
-  .quick-add { display: flex; gap: 0.4rem; margin-bottom: 0.65rem; }
-  .quick-add .input { min-height: 34px; padding: 0.4rem 0.7rem; font-size: 0.78rem; }
+  .quick-add { display: flex; gap: 0.45rem; margin-bottom: 0.75rem; }
+  .quick-add .input { min-height: 40px; padding: 0.45rem 0.8rem; font-size: 0.82rem; border-radius: 0.75rem; }
   .quick-add-button {
     display: grid;
     place-items: center;
     flex: none;
-    width: 34px;
-    height: 34px;
-    border-radius: 0.6rem;
+    width: 40px;
+    height: 40px;
+    border-radius: 0.75rem;
     font-size: 1.05rem;
     line-height: 1;
     color: var(--text);
@@ -599,10 +603,10 @@ body {
   .quick-player {
     display: flex;
     align-items: center;
-    gap: 0.35rem;
-    min-height: 38px;
-    padding: 0.35rem 0.45rem 0.35rem 0.35rem;
-    border-radius: 0.65rem;
+    gap: 0.4rem;
+    min-height: 44px;
+    padding: 0.4rem 0.5rem 0.4rem 0.45rem;
+    border-radius: 0.75rem;
   }
   .quick-remove {
     display: grid;
@@ -628,13 +632,13 @@ body {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 0.78rem;
-    font-weight: 500;
+    font-size: 0.85rem;
+    font-weight: 600;
     color: var(--text);
   }
   .quick-chip {
     flex: none;
-    padding: 0.2rem 0.4rem;
+    padding: 0.25rem 0.45rem;
     border-radius: 0.45rem;
     border: 1px solid var(--border-strong);
     background-color: rgba(255, 255, 255, 0.03);
