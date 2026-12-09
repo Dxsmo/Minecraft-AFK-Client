@@ -200,22 +200,6 @@ export function AccountDetailPage() {
   return (
     <div ref={consolePageRef} className={`account-detail-page${tab === "console" ? " account-console-page" : ""}`}
       data-earnings-expanded={earningsExpanded}>
-      {account.edition === "BEDROCK" && (
-        <div
-          className="desktop-only rounded-xl px-5 py-4"
-          style={{
-            backgroundColor: "rgba(37,99,235,0.15)",
-            border: "1px solid rgba(59,130,246,0.5)",
-          }}
-        >
-          <p className="text-base font-semibold" style={{ color: "#93c5fd" }}>
-            Bedrock Accounts sind derzeit noch im Aufbau
-          </p>
-          <p className="mt-0.5 text-sm" style={{ color: "rgba(191,219,254,0.9)" }}>
-            Es können Bugs auftreten.
-          </p>
-        </div>
-      )}
       <div className="account-heading-row flex flex-wrap items-start justify-between gap-3">
         <div className="account-identity min-w-0">
           <Link
