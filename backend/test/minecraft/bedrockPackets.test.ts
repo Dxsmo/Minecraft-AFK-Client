@@ -121,6 +121,23 @@ describe("Bedrock automation with the installed wire codec", () => {
     expect(await held.openNearestSpawner(false, new Set(["0,70,2"]), "0,70,2")).toBe("0,70,2");
   });
 
+  it("goes through a spawner wall: one behind another is reachable once the front one is skipped", async () => {
+    const { held, registry, packets } = mouse("1.26.60", "right");
+    const id = (name: string) => Number(Object.entries(registry.blocksByRuntimeId).find(([, b]: any) => b.stateId === registry.blocksByName[name].defaultState)![0]) >>> 0;
+    // Bot eye at (0.5, 70.5, 0.5); spawners straight ahead at z 2 and z 3, and one 4 blocks up-left.
+    for (const position of [{ x: 0, y: 70, z: 2 }, { x: 0, y: 70, z: 3 }, { x: -3, y: 72, z: 3 }]) held.onUpdateBlock({ position, block_runtime_id: id("mob_spawner") });
+    held.configure("off");
+    expect(await held.openNearestSpawner(false)).toBe("0,70,2");
+    expect(await held.openNearestSpawner(false, new Set(["0,70,2"]))).toBe("0,70,3");
+    expect(await held.openNearestSpawner(false, new Set(["0,70,2", "0,70,3"]))).toBe("-3,72,3");
+    expect(packets.findLast(packet => packet.name === "inventory_transaction")!.params.transaction.transaction_data.block_position).toEqual({ x: -3, y: 72, z: 3 });
+    // A solid block in front still hides a spawner.
+    held.onUpdateBlock({ position: { x: 0, y: 70, z: 1 }, block_runtime_id: id("stone") });
+    const hidden = held.openNearestSpawner(false, new Set(["-3,72,3"]));
+    for (let i = 0; i < 30; i++) await vi.advanceTimersByTimeAsync(100);
+    expect(await hidden).toBeNull();
+  });
+
   it("opens a spawner behind a cobweb (farm cobwebs must not hide it)", async () => {
     const { held, registry, packets } = mouse("1.26.60", "right");
     const id = (name: string) => Number(Object.entries(registry.blocksByRuntimeId).find(([, b]: any) => b.stateId === registry.blocksByName[name].defaultState)![0]) >>> 0;

@@ -39,7 +39,7 @@ const SPAWNER_STEP_MS = 250;
 const SPAWNER_CONFIRM_MS = 3000;
 const SPAWNER_ONCE_LIMIT_MS = 120_000;
 /** A spawner of another type is skipped this long (or until the type setting changes). */
-const SPAWNER_WRONG_TYPE_MS = 10 * 60_000;
+const SPAWNER_WRONG_TYPE_MS = 24 * 3_600_000;
 const plain = (text: string) => tooltipText(text).trim();
 const sellTitle = (text: string) => /^(items verkaufen|sell)$/i.test(plain(text));
 const teleportSuccess = (text: string) => /^(?:<(?:HugoSMP)>|\[HugoSMP\])?\s*(?:Du wurdest zu deinem Home .+ teleportiert!|[^:]+ hat deine Teleportations-Anfrage angenommen!|Du hast die Teleportations-Anfrage von .+ angenommen!)$/i.test(plain(text));

@@ -330,8 +330,23 @@ describe("Minecraft automation", () => {
     const calls = vi.mocked(f.game.openSpawner).mock.calls.length;
     f.advance(14 * 60_000); await f.engine.tick(); expect(f.game.openSpawner).toHaveBeenCalledTimes(calls);
     f.advance(60_000); await f.engine.tick(); expect(f.game.openSpawner).toHaveBeenCalledTimes(calls + 1);
-    // The wrong spawner is skipped for 10 minutes only; by now it is checked again.
-    expect(f.game.openSpawner).toHaveBeenLastCalledWith(false, new Set());
+    // The wrong spawner stays skipped: the next interval goes straight to the others.
+    expect(f.game.openSpawner).toHaveBeenLastCalledWith(false, new Set(["1,2,3"]));
+  });
+
+  it("goes through every spawner in reach within one interval run until it finds the right one, then empties it", async () => {
+    const f = fixture({ ...skeleton, spawner_mode: "interval", spawner_interval_minutes: 15 });
+    vi.mocked(f.game.openSpawner).mockResolvedValueOnce("1,0,0").mockResolvedValueOnce("2,0,0").mockResolvedValueOnce("3,0,0");
+    vi.mocked(f.game.close).mockImplementation(async () => { f.inventory({ menuId: "player", containerSlots: [], slots: [] }); });
+    await f.engine.spawned(); f.advance(5000); await f.engine.tick();
+    f.inventory(spawnerMenu([slot(0, "minecraft:beef")], [], "m1")); f.advance(400); await f.engine.tick();
+    f.inventory(spawnerMenu([slot(0, "minecraft:gunpowder")], [], "m2")); f.advance(400); await f.engine.tick();
+    expect(f.game.openSpawner).toHaveBeenLastCalledWith(false, new Set(["1,0,0", "2,0,0"]));
+    f.inventory(spawnerMenu([slot(0, "minecraft:bone")], [], "m3")); f.advance(400); await f.engine.tick();
+    expect(f.game.click).toHaveBeenLastCalledWith("m3", 44, "left");
+    f.inventory(spawnerMenu([], [], "m3")); f.advance(400); await f.engine.tick();
+    expect(f.emit).toHaveBeenCalledWith({ type: "behavior_log", message: "Spawner aufgeräumt; Menü geschlossen" });
+    expect(f.game.openSpawner).toHaveBeenCalledTimes(3);
   });
 
   it("does nothing spawner-related while the emptier is switched off, the button included", async () => {

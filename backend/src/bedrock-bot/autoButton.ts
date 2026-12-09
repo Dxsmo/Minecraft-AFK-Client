@@ -56,6 +56,8 @@ export function dimensionId(value: unknown): number {
 }
 /** Blocks without collision that the crosshair still targets (not air, fluids or invisible markers). */
 const OUTLINE_ONLY = (name: string) => !/^(air|cave_air|void_air|water|flowing_water|lava|flowing_lava|bubble_column|light_block.*|light|structure_void|moving_block)$/.test(name);
+/** Spawner reach from the eye to the block box; the server allows < 5.5. */
+const SPAWNER_REACH = 5;
 const finite = (p: any): p is Vec => p && [p.x, p.y, p.z].every(Number.isFinite);
 /** minecraft-data entity categories a left/right click may target. */
 const ATTACKABLE = new Set(["hostile", "mob", "animal", "passive", "ambient", "water_creature"]);
@@ -109,8 +111,8 @@ function readSubchunk(payload: Buffer): { blocks: Uint32Array; consumed: number;
 export function decodeMouseSubchunk(payload: Buffer): Uint32Array { return readSubchunk(payload).blocks; }
 
 /** Ray/box intersection, returning distance and the entered Bedrock face. */
-function intersect(origin: Vec, direction: Vec, min: Vec, max: Vec): { distance: number; face: number } | null {
-  let near = 0, far = 6, face = 0;
+function intersect(origin: Vec, direction: Vec, min: Vec, max: Vec, maxDistance = 6): { distance: number; face: number } | null {
+  let near = 0, far = maxDistance, face = 0;
   for (const [axis, lowFace, highFace] of [["x", 4, 5], ["y", 0, 1], ["z", 2, 3]] as const) {
     const d = direction[axis];
     if (Math.abs(d) < 1e-8) { if (origin[axis] < min[axis] || origin[axis] > max[axis]) return null; continue; }
@@ -457,6 +459,38 @@ export class BedrockAutoButton {
     return name ? `minecraft:${name.replace(/^minecraft:/, "")}` : `bedrock:${networkId}`;
   }
 
+  private blockAt(p: Vec): { name: string; shapes?: number[][] } | null {
+    const section = this.sections.get(key(chunk(p)));
+    if (!section) return null;
+    const runtime = section.length ? section[((p.x & 15) << 8) | ((p.z & 15) << 4) | (p.y & 15)] : this.air;
+    const data = this.registry?.blocksByRuntimeId[runtime] ?? this.registry?.blocksByRuntimeId[runtime | 0];
+    return data ? this.Block.fromStateId(data.stateId, 0) : null;
+  }
+
+  /** The click on spawner `p` along `direction`, or null when a solid block
+   * hides it. Other spawners (a spawner wall/stack), cobwebs and plants of the
+   * farm never hide one. */
+  private spawnerClick(view: PlayerView, direction: Vec, p: Vec): { face: number; point: Vec; runtime: number } | null {
+    const hit = intersect(view.position, direction, p, { x: p.x + 1, y: p.y + 1, z: p.z + 1 }, 8);
+    if (!hit) return null;
+    const seen = new Set<string>([key(p)]);
+    for (let d = 0; d < hit.distance; d += 0.05) {
+      const cell = { x: Math.floor(view.position.x + direction.x * d), y: Math.floor(view.position.y + direction.y * d), z: Math.floor(view.position.z + direction.z * d) };
+      if (seen.has(key(cell))) continue;
+      seen.add(key(cell));
+      const block = this.blockAt(cell);
+      if (!block || /^(?:mob_)?spawner$/.test(block.name)) continue;
+      const blocked = (block.shapes ?? []).some(shape => {
+        const h = intersect(view.position, direction, { x: cell.x + shape[0], y: cell.y + shape[1], z: cell.z + shape[2] }, { x: cell.x + shape[3], y: cell.y + shape[4], z: cell.z + shape[5] });
+        return !!h && h.distance < hit.distance;
+      });
+      if (blocked) return null;
+    }
+    const section = this.sections.get(key(chunk(p)))!;
+    const runtime = section.length ? section[((p.x & 15) << 8) | ((p.z & 15) << 4) | (p.y & 15)] : this.air;
+    return { face: hit.face, runtime, point: { x: view.position.x + direction.x * hit.distance, y: view.position.y + direction.y * hit.distance, z: view.position.z + direction.z * hit.distance } };
+  }
+
   cancelSpawner(): void { this.worldGeneration++; this.worldLookupUntil = 0; }
 
   /** Find a real, unobstructed spawner within reach; never walk or click
@@ -471,15 +505,13 @@ export class BedrockAutoButton {
       if (!view || !hand) return null;
       this.requestSections(view, Date.now());
       const candidates: Array<{ position: Vec; distance: number }> = [];
-      for (let x = -4; x <= 4; x++) for (let y = -4; y <= 4; y++) for (let z = -4; z <= 4; z++) {
+      for (let x = -6; x <= 6; x++) for (let y = -6; y <= 6; y++) for (let z = -6; z <= 6; z++) {
         const position = { x: Math.floor(view.position.x) + x, y: Math.floor(view.position.y) + y, z: Math.floor(view.position.z) + z };
-        const section = this.sections.get(key(chunk(position)));
-        if (!section?.length) continue;
-        const runtime = section[((position.x & 15) << 8) | ((position.z & 15) << 4) | (position.y & 15)];
-        const block = this.registry.blocksByRuntimeId[runtime] ?? this.registry.blocksByRuntimeId[runtime | 0];
-        const name = block && this.Block.fromStateId(block.stateId, 0).name;
-        const distance = Math.hypot(position.x + 0.5 - view.position.x, position.y + 0.5 - view.position.y, position.z + 0.5 - view.position.z);
-        if (/^(?:mob_)?spawner$/.test(name ?? "") && distance <= 4.5) candidates.push({ position, distance });
+        if (!/^(?:mob_)?spawner$/.test(this.blockAt(position)?.name ?? "")) continue;
+        // Reach like the server checks it (Geyser/Java: eye to the block box < 5.5).
+        const reach = Math.hypot(...(["x", "y", "z"] as const).map(axis => Math.max(position[axis] - view.position[axis], 0, view.position[axis] - position[axis] - 1)));
+        if (reach > SPAWNER_REACH) continue;
+        candidates.push({ position, distance: Math.hypot(position.x + 0.5 - view.position.x, position.y + 0.5 - view.position.y, position.z + 0.5 - view.position.z) });
       }
       // Nearest first, a preferred one (retry) before all; other types (skip) never.
       const ordered = candidates.filter(c => key(c.position) === prefer || !skip?.has(key(c.position)))
@@ -487,9 +519,8 @@ export class BedrockAutoButton {
       for (const candidate of ordered) {
         const p = candidate.position, distance = candidate.distance;
         const direction = { x: (p.x + 0.5 - view.position.x) / distance, y: (p.y + 0.5 - view.position.y) / distance, z: (p.z + 0.5 - view.position.z) / distance };
-        // Cobwebs and plants of a spawner farm never hide a spawner; solid blocks do.
-        const target = this.target({ position: view.position, direction }, false);
-        if (!target || key(target.position) !== key(p)) continue;
+        const target = this.spawnerClick(view, direction, p);
+        if (!target) continue;
         if (crouch) { this.sender.setSneak(false); this.sender.tickInput(); }
         try {
           return this.sender.packet("inventory_transaction", { transaction: { legacy: { legacy_request_id: 0 }, actions: [], transaction_type: "item_use",

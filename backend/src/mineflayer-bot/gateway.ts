@@ -120,8 +120,12 @@ export class MineflayerGateway implements GameGateway {
 
   async openSpawner(releaseSneak: boolean, skip?: ReadonlySet<string>, prefer?: string): Promise<string | null> {
     const key = (p: Vec3) => `${p.x},${p.y},${p.z}`;
-    // Nearest first; spawners of another type (skip) are passed over.
-    const positions = this.bot.findBlocks({ matching: b => /^(?:mob_)?spawner$/.test(b.name), maxDistance: 4, count: 32 });
+    // Nearest first; spawners of another type (skip) are passed over. Reach
+    // as the server checks it: eye to the block box (allowed < 5.5).
+    const eye = this.bot.entity.position.offset(0, (this.bot.entity as { eyeHeight?: number }).eyeHeight ?? 1.62, 0);
+    const reach = (p: Vec3) => Math.hypot(...(["x", "y", "z"] as const).map(axis => Math.max(p[axis] - eye[axis], 0, eye[axis] - p[axis] - 1)));
+    const positions = this.bot.findBlocks({ matching: b => /^(?:mob_)?spawner$/.test(b.name), maxDistance: 7, count: 64 })
+      .filter(p => reach(p) <= 5);
     const position = positions.find(p => key(p) === prefer) ?? positions.find(p => !skip?.has(key(p)));
     const block = position ? this.bot.blockAt(position) : null;
     if (!block) return null;
