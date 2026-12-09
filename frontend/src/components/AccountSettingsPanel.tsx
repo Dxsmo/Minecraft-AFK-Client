@@ -34,7 +34,9 @@ export function AccountSettingsPanel({
   const [spawnerActions, setSpawnerActions] = useState<Record<string, SpawnerAction>>(
     account.spawnerActions ?? {},
   );
-  const [spawnerMode, setSpawnerMode] = useState<"ONCE" | "CONTINUOUS">(account.spawnerMode ?? "ONCE");
+  const [spawnerEnabled, setSpawnerEnabled] = useState(account.spawnerEnabled ?? false);
+  const [spawnerMode, setSpawnerMode] = useState<"ONCE" | "INTERVAL">(account.spawnerMode === "INTERVAL" ? "INTERVAL" : "ONCE");
+  const [spawnerIntervalMinutes, setSpawnerIntervalMinutes] = useState(account.spawnerIntervalMinutes ?? 15);
   const [assigned, setAssigned] = useState<Set<string>>(new Set(account.assignments.map((a) => a.userId)));
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -64,7 +66,9 @@ export function AccountSettingsPanel({
         autoSellCommand: "/sell",
         spawnerType,
         spawnerActions,
+        spawnerEnabled,
         spawnerMode,
+        spawnerIntervalMinutes,
       });
       if (canManageAccess) {
         await api.put(`/minecraft/accounts/${account.id}/assignments`, { userIds: Array.from(assigned) });
@@ -122,8 +126,10 @@ export function AccountSettingsPanel({
       id: "spawner",
       label: "Spawner",
       icon: "cube",
-      on: spawnerType !== "",
-      meta: [getSpawnerType(spawnerType)?.label, spawnerType && spawnerMode === "CONTINUOUS" ? "24/7" : ""].filter(Boolean).join(" · ") || undefined,
+      on: spawnerEnabled && spawnerType !== "",
+      meta: spawnerEnabled
+        ? [getSpawnerType(spawnerType)?.label, spawnerMode === "INTERVAL" ? `alle ${formatMinutes(spawnerIntervalMinutes)}` : "manuell"].filter(Boolean).join(" · ")
+        : "aus",
     },
     ...(canManageAccess ? [{ id: "users", label: "Access", icon: "users" as CatIcon, meta: `${assigned.size} assigned` }] : []),
   ];
@@ -306,12 +312,16 @@ export function AccountSettingsPanel({
 
             {active.id === "spawner" && (
               <>
+                <Toggle label="Spawner-Entleerer aktivieren" checked={spawnerEnabled} onChange={setSpawnerEnabled} />
+
+                {/* Everything below only takes effect while the emptier is switched on. */}
+                <fieldset disabled={!spawnerEnabled} className="space-y-4" style={{ opacity: spawnerEnabled ? 1 : 0.45, transition: "opacity 0.15s ease" }}>
                 <fieldset className="space-y-2">
-                  <legend className="label">Ablauf</legend>
-                  <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Spawner-Ablauf">
+                  <legend className="label">Entleerung</legend>
+                  <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Spawner-Entleerung">
                     {([
-                      ["CONTINUOUS", "Durchgehend aktiv"],
-                      ["ONCE", "Nur bei Aktivierung starten"],
+                      ["INTERVAL", "Per Intervall"],
+                      ["ONCE", "Manuell per Button"],
                     ] as const).map(([value, label]) => (
                       <label key={value} className="cursor-pointer rounded-lg border px-3 py-3 text-sm focus-within:ring-2"
                         style={{ borderColor: spawnerMode === value ? "var(--accent)" : "var(--border)",
@@ -324,6 +334,29 @@ export function AccountSettingsPanel({
                     ))}
                   </div>
                 </fieldset>
+
+                {spawnerMode === "INTERVAL" && (
+                  <div className="space-y-2">
+                    <Field label="Intervall">
+                      <NumberInput value={spawnerIntervalMinutes} onChange={(v) => setSpawnerIntervalMinutes(clampMinutes(v))} min={1} max={SPAWNER_INTERVAL_MAX_MINUTES} step={1} suffix="min" />
+                    </Field>
+                    <input
+                      type="range"
+                      className="slider"
+                      min={1}
+                      max={SPAWNER_INTERVAL_MAX_MINUTES}
+                      step={1}
+                      value={spawnerIntervalMinutes}
+                      onChange={(e) => setSpawnerIntervalMinutes(clampMinutes(Number(e.target.value)))}
+                      aria-label="Intervall in Minuten"
+                    />
+                    <div className="flex justify-between text-xs" style={{ color: "var(--text-muted)" }}>
+                      <span>1 min</span>
+                      <span style={{ color: "var(--accent)" }}>alle {formatMinutes(spawnerIntervalMinutes)}</span>
+                      <span>24 h</span>
+                    </div>
+                  </div>
+                )}
 
                 <div>
                   <label className="label">Spawner-Typ</label>
@@ -386,7 +419,7 @@ export function AccountSettingsPanel({
                     </div>
                   </div>
                 )}
-
+                </fieldset>
               </>
             )}
 
@@ -518,6 +551,14 @@ function CatGlyph({ name }: { name: CatIcon }) {
 }
 
 /** A label + control row, with an optional hint line below. */
+const SPAWNER_INTERVAL_MAX_MINUTES = 24 * 60;
+const clampMinutes = (value: number) => Math.min(SPAWNER_INTERVAL_MAX_MINUTES, Math.max(1, Math.round(Number.isFinite(value) ? value : 15)));
+/** "15 min", "2 h", "2 h 30 min". */
+function formatMinutes(minutes: number): string {
+  const h = Math.floor(minutes / 60), m = minutes % 60;
+  return h ? (m ? `${h} h ${m} min` : `${h} h`) : `${m} min`;
+}
+
 function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <div>

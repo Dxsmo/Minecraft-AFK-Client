@@ -55,6 +55,9 @@ export const SPAWNER_TYPES: SpawnerType[] = [
 
 export const SPAWNER_TYPE_IDS = SPAWNER_TYPES.map((s) => s.id);
 
+/** Interval mode of the spawner emptier: 1 minute up to 24 hours. */
+export const SPAWNER_INTERVAL_MAX_MINUTES = 24 * 60;
+
 export function getSpawnerType(id: string): SpawnerType | undefined {
   return SPAWNER_TYPES.find((s) => s.id === id);
 }

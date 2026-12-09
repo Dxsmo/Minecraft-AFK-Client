@@ -263,8 +263,8 @@ export function AccountDetailPage() {
           <button
             onClick={() => void handleCleanSpawner()}
             className="desktop-only btn btn-ghost btn-sm"
-            disabled={liveStatus !== "ONLINE"}
-            title="Startet den Spawner nach den Spawner-Einstellungen (einmaliger Durchlauf oder Dauerbetrieb)"
+            disabled={liveStatus !== "ONLINE" || !account.spawnerEnabled}
+            title={account.spawnerEnabled ? "Entleert den Spawner jetzt einmal komplett" : "Spawner-Entleerer ist in den Einstellungen deaktiviert"}
           >
             Clean spawner
           </button>

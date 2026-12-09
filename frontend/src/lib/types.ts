@@ -93,8 +93,11 @@ export interface MinecraftAccount {
   lastSellAt: string | null;
   spawnerType: string;
   spawnerActions: Record<string, SpawnerAction>;
-  /** "ONCE": one cycle per Clean-spawner click; "CONTINUOUS": runs 24/7. */
-  spawnerMode: "ONCE" | "CONTINUOUS";
+  /** Master switch of the spawner emptier: nothing spawner-related runs while false. */
+  spawnerEnabled: boolean;
+  /** "ONCE": manual via the Clean-spawner button; "INTERVAL": also every spawnerIntervalMinutes. */
+  spawnerMode: "ONCE" | "INTERVAL";
+  spawnerIntervalMinutes: number;
   /** Homes from the last "/homes" answer (quick buttons). */
   homes: string[];
   /** Player names for the TPA / TPAHERE quick buttons. */

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { isSlashCommand } from "../minecraft/slashCommands.js";
-import { SPAWNER_TYPE_IDS } from "../minecraft/spawners.js";
+import { SPAWNER_INTERVAL_MAX_MINUTES, SPAWNER_TYPE_IDS } from "../minecraft/spawners.js";
 import { MAX_TPA_NAMES, TPA_NAME } from "../minecraft/quickActions.js";
 
 /** Per-item spawner handling: what to do with each item type the spawner makes. */
@@ -44,7 +44,9 @@ export const createAccountSchema = z
     autoSellCommand: z.literal("/sell").default("/sell"),
     spawnerType: z.enum(["", ...SPAWNER_TYPE_IDS] as [string, ...string[]]).default(""),
     spawnerActions: spawnerActions.default({}).transform((v) => JSON.stringify(v)),
-    spawnerMode: z.enum(["ONCE", "CONTINUOUS"]).default("ONCE"),
+    spawnerEnabled: z.boolean().default(false),
+    spawnerMode: z.enum(["ONCE", "INTERVAL"]).default("ONCE"),
+    spawnerIntervalMinutes: z.coerce.number().int().min(1).max(SPAWNER_INTERVAL_MAX_MINUTES).default(15),
   });
 
 /**
@@ -69,7 +71,9 @@ export const updateAccountSchema = z.object({
   autoSellCommand: z.literal("/sell").optional(),
   spawnerType: z.enum(["", ...SPAWNER_TYPE_IDS] as [string, ...string[]]).optional(),
   spawnerActions: spawnerActions.optional().transform((v) => (v ? JSON.stringify(v) : undefined)),
-  spawnerMode: z.enum(["ONCE", "CONTINUOUS"]).optional(),
+  spawnerEnabled: z.boolean().optional(),
+  spawnerMode: z.enum(["ONCE", "INTERVAL"]).optional(),
+  spawnerIntervalMinutes: z.coerce.number().int().min(1).max(SPAWNER_INTERVAL_MAX_MINUTES).optional(),
 });
 
 /** Replaces the TPA quick-button name list of an account. */

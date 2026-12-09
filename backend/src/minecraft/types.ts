@@ -59,8 +59,11 @@ export interface ClientRuntimeConfig {
   spawnerDropItems: string[];
   /** Item ids to sell via the spawner's own sell button when it is cleared. */
   spawnerSellItems: string[];
-  /** "ONCE": one cycle per Clean-Spawner click; "CONTINUOUS": keep the menu open 24/7. */
-  spawnerMode: "ONCE" | "CONTINUOUS";
+  /** Master switch: the spawner emptier does nothing while false. */
+  spawnerEnabled: boolean;
+  /** "ONCE": only the Clean-Spawner button; "INTERVAL": also every `spawnerIntervalMinutes`. */
+  spawnerMode: "ONCE" | "INTERVAL";
+  spawnerIntervalMinutes: number;
   /** Last known homes from "/homes" (persisted in homesJson). */
   homes?: string[];
 }

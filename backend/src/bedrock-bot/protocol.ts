@@ -39,7 +39,11 @@ export interface Config {
   spawner_type?: string;
   spawner_drop_items?: string[];
   spawner_sell_items?: string[];
-  spawner_mode?: "once" | "continuous";
+  /** Master switch of the spawner emptier. */
+  spawner_enabled?: boolean;
+  /** "manual": Clean-Spawner button only; "interval": also every spawner_interval_minutes. */
+  spawner_mode?: "manual" | "interval";
+  spawner_interval_minutes?: number;
 }
 
 /** Behavior-only subset of Config, re-sent later to update settings live. */
@@ -47,7 +51,11 @@ export interface BehaviorConfig {
   spawner_type?: string;
   spawner_drop_items?: string[];
   spawner_sell_items?: string[];
-  spawner_mode?: "once" | "continuous";
+  /** Master switch of the spawner emptier. */
+  spawner_enabled?: boolean;
+  /** "manual": Clean-Spawner button only; "interval": also every spawner_interval_minutes. */
+  spawner_mode?: "manual" | "interval";
+  spawner_interval_minutes?: number;
   crouch_enabled?: boolean;
   auto_button?: "off" | "left" | "right";
   autosell_enabled?: boolean;

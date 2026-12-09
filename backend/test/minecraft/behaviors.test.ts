@@ -273,7 +273,7 @@ describe("Minecraft automation", () => {
   const spawnerMenu = (stock: GameSlot[], player: GameSlot[] = [], menuId = "spawner"): Partial<GameInventory> => ({ menuId, title: "ꜱᴘᴀᴡɴᴇʀ",
     containerSlots: Array.from({ length: 45 }, (_, i) => i), playerSlots: Array.from({ length: 36 }, (_, i) => 45 + i),
     slots: [...stock, button(36, "minecraft:paper", "Alles verkaufen"), button(44, "minecraft:dropper", "Ganze Seite droppen"), ...player] });
-  const skeleton = { spawner_type: "skeleton", spawner_drop_items: ["minecraft:bone"], spawner_sell_items: ["minecraft:arrow"] };
+  const skeleton = { spawner_enabled: true, spawner_type: "skeleton", spawner_drop_items: ["minecraft:bone"], spawner_sell_items: ["minecraft:arrow"] };
 
   it("clicks drop stacks into the inventory, drops them from there, then sells the remaining arrows and closes", async () => {
     const f = fixture({ crouch_enabled: true, ...skeleton });
@@ -320,17 +320,27 @@ describe("Minecraft automation", () => {
     expect(f.game.click).toHaveBeenLastCalledWith("spawner-2", 0, "left");
   });
 
-  it("reports when no spawner of the chosen type is in reach and retries later in continuous mode", async () => {
-    const f = fixture({ ...skeleton, spawner_mode: "continuous" });
+  it("reports when no spawner of the chosen type is in reach and tries again at the next interval", async () => {
+    const f = fixture({ ...skeleton, spawner_mode: "interval", spawner_interval_minutes: 15 });
     vi.mocked(f.game.openSpawner).mockResolvedValueOnce("1,2,3").mockResolvedValue(null);
     vi.mocked(f.game.close).mockImplementation(async () => { f.inventory({ menuId: "player", containerSlots: [], slots: [] }); });
-    await f.engine.spawned(); f.advance(3000); await f.engine.tick();
+    await f.engine.spawned(); f.advance(5000); await f.engine.tick();
     f.inventory(spawnerMenu([slot(0, "minecraft:gunpowder")])); f.advance(400); await f.engine.tick();
-    expect(f.emit).toHaveBeenCalledWith({ type: "warning", message: "Spawner: kein Skeleton-Spawner in Reichweite (1 anderer Spawner geprüft); neuer Versuch in 30s" });
+    expect(f.emit).toHaveBeenCalledWith({ type: "warning", message: "Spawner: kein Skeleton-Spawner in Reichweite (1 anderer Spawner geprüft); nächster Versuch beim nächsten Intervall" });
     const calls = vi.mocked(f.game.openSpawner).mock.calls.length;
-    f.advance(29_000); await f.engine.tick(); expect(f.game.openSpawner).toHaveBeenCalledTimes(calls);
-    f.advance(1_500); await f.engine.tick(); expect(f.game.openSpawner).toHaveBeenCalledTimes(calls + 1);
-    expect(f.game.openSpawner).toHaveBeenLastCalledWith(false, new Set(["1,2,3"]));
+    f.advance(14 * 60_000); await f.engine.tick(); expect(f.game.openSpawner).toHaveBeenCalledTimes(calls);
+    f.advance(60_000); await f.engine.tick(); expect(f.game.openSpawner).toHaveBeenCalledTimes(calls + 1);
+    // The wrong spawner is skipped for 10 minutes only; by now it is checked again.
+    expect(f.game.openSpawner).toHaveBeenLastCalledWith(false, new Set());
+  });
+
+  it("does nothing spawner-related while the emptier is switched off, the button included", async () => {
+    const f = fixture({ ...skeleton, spawner_enabled: false, spawner_mode: "interval", spawner_interval_minutes: 1 });
+    await f.engine.spawned(); f.advance(5000); await f.engine.tick();
+    f.advance(5 * 60_000); await f.engine.tick();
+    f.engine.enqueue("clean_spawner"); await f.engine.tick();
+    expect(f.game.openSpawner).not.toHaveBeenCalled();
+    expect(f.emit).toHaveBeenCalledWith({ type: "warning", message: "Spawner: Spawner-Entleerer ist in den Einstellungen deaktiviert" });
   });
 
   it("keeps the right spawner when it also holds extra drops of the same mob (e.g. a bow or leather)", async () => {
@@ -359,38 +369,37 @@ describe("Minecraft automation", () => {
   });
 
   it("does not sell kept items when the page is not only sell items", async () => {
-    const f = fixture({ spawner_type: "skeleton", spawner_sell_items: ["minecraft:arrow"] });
+    const f = fixture({ spawner_enabled: true, spawner_type: "skeleton", spawner_sell_items: ["minecraft:arrow"] });
     await f.engine.spawned(); f.advance(2000); f.engine.enqueue("clean_spawner"); await f.engine.tick();
     f.inventory(spawnerMenu([slot(0, "minecraft:bone"), slot(1, "minecraft:arrow")])); f.advance(400); await f.engine.tick();
     expect(f.game.click).not.toHaveBeenCalled(); expect(f.game.close).toHaveBeenCalledExactlyOnceWith("spawner");
   });
 
-  it("runs 24/7 in continuous mode: opens by itself, keeps the menu open, pauses /sell and reopens after a close", async () => {
-    const f = fixture({ ...skeleton, spawner_mode: "continuous", autosell_enabled: true, autosell_interval_seconds: 1, crouch_enabled: true });
-    await f.engine.spawned(); f.advance(3000); await f.engine.tick();
+  it("empties once per interval (default 15 min), lets /sell run in between and the button still works anytime", async () => {
+    const f = fixture({ ...skeleton, spawner_mode: "interval", spawner_interval_minutes: 15, autosell_enabled: true, autosell_interval_seconds: 60 });
+    vi.mocked(f.game.close).mockImplementation(async () => { f.inventory({ menuId: "player", containerSlots: [], slots: [] }); });
+    await f.engine.spawned(); f.advance(5000); await f.engine.tick();
     expect(f.game.openSpawner).toHaveBeenCalledExactlyOnceWith(false, new Set());
-    f.inventory(spawnerMenu([])); f.advance(400); await f.engine.tick();
-    for (let i = 0; i < 20; i++) { f.advance(500); await f.engine.tick(); }
-    expect(f.game.close).not.toHaveBeenCalled(); expect(f.game.chat).not.toHaveBeenCalled();
-    // New production is handled while the menu stays open.
-    f.inventory(spawnerMenu([slot(3, "minecraft:bone")])); f.advance(500); await f.engine.tick();
+    f.inventory(spawnerMenu([slot(0, "minecraft:bone")])); f.advance(400); await f.engine.tick();
     expect(f.game.click).toHaveBeenLastCalledWith("spawner", 44, "left");
-    // Server closes the menu: reopen after three seconds; sneak is checked meanwhile.
-    f.inventory({ menuId: "player", containerSlots: [], slots: [] }); f.advance(500); await f.engine.tick();
-    f.advance(2900); await f.engine.tick(); expect(f.game.openSpawner).toHaveBeenCalledTimes(1);
-    f.advance(200); await f.engine.tick(); expect(f.game.openSpawner).toHaveBeenCalledTimes(2);
-    expect(f.game.chat).not.toHaveBeenCalled();
-    expect(f.game.sneak).toHaveBeenCalled();
+    f.inventory(spawnerMenu([])); f.advance(400); await f.engine.tick();
+    expect(f.game.close).toHaveBeenCalledWith("spawner");
+    expect(f.emit).toHaveBeenCalledWith({ type: "behavior_log", message: "Spawner aufgeräumt; Menü geschlossen" });
+    // Between intervals /sell runs normally.
+    f.advance(61_000); await f.engine.tick(); expect(f.game.chat).toHaveBeenCalledWith("/sell");
+    // The button empties right away, independent of the interval.
+    f.engine.enqueue("clean_spawner"); f.advance(2000); await f.engine.tick();
+    expect(f.game.openSpawner).toHaveBeenCalledTimes(2);
   });
 
-  it("asks /homes without closing a 24/7 spawner menu", async () => {
-    const f = fixture({ ...skeleton, spawner_mode: "continuous" });
-    await f.engine.spawned(); f.advance(3000); await f.engine.tick();
+  it("starts the next interval run after the configured minutes (up to 24 h)", async () => {
+    const f = fixture({ ...skeleton, spawner_mode: "interval", spawner_interval_minutes: 24 * 60 });
+    vi.mocked(f.game.close).mockImplementation(async () => { f.inventory({ menuId: "player", containerSlots: [], slots: [] }); });
+    await f.engine.spawned(); f.advance(5000); await f.engine.tick();
     f.inventory(spawnerMenu([])); f.advance(400); await f.engine.tick();
-    f.engine.enqueueQuiet("/homes"); f.advance(500); await f.engine.tick();
-    expect(f.game.chat).toHaveBeenCalledExactlyOnceWith("/homes");
-    for (let i = 0; i < 5; i++) { f.advance(500); await f.engine.tick(); }
-    expect(f.game.close).not.toHaveBeenCalled(); expect(f.game.openSpawner).toHaveBeenCalledTimes(1);
+    expect(f.game.openSpawner).toHaveBeenCalledTimes(1);
+    f.advance(23 * 3_600_000); await f.engine.tick(); expect(f.game.openSpawner).toHaveBeenCalledTimes(1);
+    f.advance(3_600_000); await f.engine.tick(); expect(f.game.openSpawner).toHaveBeenCalledTimes(2);
   });
 
   it("lifts sneak for one click only when the sneaking click did not open the spawner", async () => {

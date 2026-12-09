@@ -38,6 +38,8 @@ const publicAccountSelect = {
   spawnerType: true,
   spawnerActions: true,
   spawnerMode: true,
+  spawnerEnabled: true,
+  spawnerIntervalMinutes: true,
   homesJson: true,
   tpaNames: true,
   status: true,

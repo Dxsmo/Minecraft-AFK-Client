@@ -37,7 +37,9 @@ function toRuntimeConfig(account: MinecraftAccount): ClientRuntimeConfig {
     spawnerType: account.spawnerType,
     spawnerDropItems: spawner.dropItems,
     spawnerSellItems: spawner.sellItems,
-    spawnerMode: account.spawnerMode === "CONTINUOUS" ? "CONTINUOUS" : "ONCE",
+    spawnerEnabled: account.spawnerEnabled,
+    spawnerMode: account.spawnerMode === "INTERVAL" ? "INTERVAL" : "ONCE",
+    spawnerIntervalMinutes: account.spawnerIntervalMinutes,
     homes: parseNameList(account.homesJson),
   };
 }

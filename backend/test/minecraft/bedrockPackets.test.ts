@@ -121,6 +121,16 @@ describe("Bedrock automation with the installed wire codec", () => {
     expect(await held.openNearestSpawner(false, new Set(["0,70,2"]), "0,70,2")).toBe("0,70,2");
   });
 
+  it("opens a spawner behind a cobweb (farm cobwebs must not hide it)", async () => {
+    const { held, registry, packets } = mouse("1.26.60", "right");
+    const id = (name: string) => Number(Object.entries(registry.blocksByRuntimeId).find(([, b]: any) => b.stateId === registry.blocksByName[name].defaultState)![0]) >>> 0;
+    held.onUpdateBlock({ position: { x: 0, y: 70, z: 2 }, block_runtime_id: id("mob_spawner") });
+    held.onUpdateBlock({ position: { x: 0, y: 70, z: 1 }, block_runtime_id: id("web") });
+    held.configure("off");
+    expect(await held.openNearestSpawner(false)).toBe("0,70,2");
+    expect(packets.findLast(packet => packet.name === "inventory_transaction")!.params.transaction.transaction_data).toMatchObject({ block_position: { x: 0, y: 70, z: 2 } });
+  });
+
   it("never sends sub-chunk requests to a server that sends complete chunks (Geyser), also during spawner lookups", async () => {
     const test = setup("1.26.60");
     test.sender.updatePosition({ x: 0.5, y: 70.5, z: 0.5 }, 0, 0);

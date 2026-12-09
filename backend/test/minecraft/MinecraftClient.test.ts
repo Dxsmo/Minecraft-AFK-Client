@@ -74,7 +74,9 @@ function baseConfig(overrides: Partial<ClientRuntimeConfig> = {}): ClientRuntime
     spawnerType: "",
     spawnerDropItems: [],
     spawnerSellItems: [],
+    spawnerEnabled: false,
     spawnerMode: "ONCE",
+    spawnerIntervalMinutes: 15,
     ...overrides,
   };
 }

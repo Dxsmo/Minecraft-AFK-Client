@@ -89,7 +89,9 @@ export class BehaviorState {
       spawner_type: config.spawner_type,
       spawner_drop_items: config.spawner_drop_items,
       spawner_sell_items: config.spawner_sell_items,
+      spawner_enabled: config.spawner_enabled,
       spawner_mode: config.spawner_mode,
+      spawner_interval_minutes: config.spawner_interval_minutes,
     };
     this.cleaner = new AutomationBehaviors(this.cleanerConfig(), {
       held: async () => {}, sneak: async () => {}, chat: async text => this.sender.command(text),
@@ -102,7 +104,8 @@ export class BehaviorState {
     }, event => emit(event as OutEvent));
   }
 
-  private cleanerConfig() { return { spawner_type: this.cfg.spawner_type, spawner_mode: this.cfg.spawner_mode, crouch_enabled: this.cfg.crouch_enabled,
+  private cleanerConfig() { return { spawner_type: this.cfg.spawner_type, spawner_enabled: this.cfg.spawner_enabled, spawner_mode: this.cfg.spawner_mode,
+    spawner_interval_minutes: this.cfg.spawner_interval_minutes, crouch_enabled: this.cfg.crouch_enabled,
     spawner_drop_items: this.cfg.spawner_drop_items, spawner_sell_items: this.cfg.spawner_sell_items }; }
 
   private cancelCleaner(): void { this.autoButton.cancelSpawner(); this.cleaner.cancelForeground(); }
@@ -122,7 +125,7 @@ export class BehaviorState {
     this.cfg = { ...cfg };
     void this.cleaner.configure(this.cleanerConfig());
     this.autoButton.configure(cfg.auto_button);
-    if (!cfg.autosell_enabled || this.cleaner.spawnerContinuous) this.inventory.interrupt();
+    if (!cfg.autosell_enabled) this.inventory.interrupt();
     if (autosellChanged && this.cfg.autosell_enabled) {
       this.nextAutosellAt = Math.max(Date.now(), this.automationReadyAt);
     }
@@ -227,7 +230,8 @@ export class BehaviorState {
     }
     if (!this.spawned || now < this.automationReadyAt || now < this.manualAutosellPauseUntil) return;
 
-    if (this.cleaner.hasForegroundWork || this.cleanerBusy || this.cleaner.wantsSpawner) {
+    // An interval emptying waits until a running sale has finished.
+    if (this.cleaner.hasForegroundWork || this.cleanerBusy || (this.cleaner.wantsSpawner && !this.inventory.busy)) {
       if (!this.cleanerBusy) {
         this.cleanerBusy = true;
         void this.cleaner.tick().catch(error => {
@@ -245,9 +249,7 @@ export class BehaviorState {
       actionSentThisTick = true;
     }
 
-    // Continuous auto-sell yields to any foreground task and is fully paused
-    // while the spawner runs 24/7.
-    if (this.cleaner.spawnerContinuous) return;
+    // Continuous auto-sell yields to any foreground task (a spawner run included).
     const sellPaused = now >= this.restartPauseStart && now < this.restartPauseEnd;
     if (sellPaused) this.inventory.interrupt();
     if (this.cfg.autosell_enabled && !actionSentThisTick && !sellPaused && this.inventory.synchronized) {

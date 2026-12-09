@@ -59,6 +59,15 @@ function isServerFallbackMessage(message: string): boolean {
 
 /** Supervises isolated Mineflayer/Bedrock processes through the same NDJSON
  * contract. Owns reconnection, watchdogs and website events for both editions. */
+/** Spawner emptier settings in the bot protocol's shape. */
+function spawnerBotConfig(config: ClientRuntimeConfig) {
+  return {
+    spawner_enabled: config.spawnerEnabled,
+    spawner_mode: config.spawnerMode === "INTERVAL" ? "interval" as const : "manual" as const,
+    spawner_interval_minutes: config.spawnerIntervalMinutes,
+  };
+}
+
 export class MinecraftClient extends EventEmitter {
   private readonly reconnectPolicy = new ReconnectPolicy();
   private subprocess: BotProcess | null = null;
@@ -127,7 +136,7 @@ export class MinecraftClient extends EventEmitter {
         spawner_type: config.spawnerType,
         spawner_drop_items: config.spawnerDropItems,
         spawner_sell_items: config.spawnerSellItems,
-        spawner_mode: config.spawnerMode === "CONTINUOUS" ? "continuous" : "once",
+        ...spawnerBotConfig(config),
       });
     }
   }
@@ -373,7 +382,7 @@ export class MinecraftClient extends EventEmitter {
       spawner_type: this.config.spawnerType,
       spawner_drop_items: this.config.spawnerDropItems,
       spawner_sell_items: this.config.spawnerSellItems,
-      spawner_mode: this.config.spawnerMode === "CONTINUOUS" ? "continuous" : "once",
+      ...spawnerBotConfig(this.config),
     });
 
     this.hangTimer = setTimeout(() => {
