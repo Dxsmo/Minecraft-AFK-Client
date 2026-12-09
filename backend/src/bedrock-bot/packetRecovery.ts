@@ -76,12 +76,26 @@ const recoverableGamePackets = new Set([
 ]);
 const inventoryPackets = new Set(["inventory_content", "inventory_slot", "inventory_transaction"]);
 
+// Packets the bot or bedrock-protocol actually reads. A decode failure there
+// stays fatal (state would silently diverge); every other packet is only
+// skipped. A newer server (e.g. 26.70 talking to a 26.60 client) changes
+// packets like server_script_debug_drawer that the bot never uses, and one
+// such packet must not end the session in an endless reconnect loop.
+const usedPackets = new Set([
+  "network_settings", "server_to_client_handshake", "resource_packs_info", "resource_pack_stack", "play_status", "start_game",
+  "item_registry", "disconnect", "transfer", "respawn", "change_dimension", "move_player", "network_stack_latency",
+  "block_entity_data", "inventory_content", "inventory_slot", "inventory_transaction", "container_open", "container_close",
+  "item_stack_response", "mob_equipment", "subchunk", "level_chunk", "update_block", "update_subchunk_blocks",
+  "add_entity", "add_player", "move_entity", "move_entity_delta", "remove_entity", "set_entity_data", "text", "level_event",
+]);
+
 /** Keep the original strict decoder. Only a complete, identified game packet
  * with an Invalid-tag NBT error may be discarded after the player has spawned. */
 export class BedrockPacketRecovery {
   private lastWarningAt = -Infinity;
   private lastInventoryWarningAt = -Infinity;
   private skipped = 0;
+  private unusedWarned = new Set<string>();
 
   constructor(
     client: BedrockDecodeClient,
@@ -107,6 +121,15 @@ export class BedrockPacketRecovery {
   }
 
   recover(error: unknown): boolean {
+    if (error instanceof BedrockPacketReadError && this.isSpawned() && (!error.packetName || !usedPackets.has(error.packetName))) {
+      // Length-prefixed in its batch: skipping it never misaligns the next packet.
+      const name = error.packetName ?? "unbekannt";
+      if (!this.unusedWarned.has(name)) {
+        this.unusedWarned.add(name);
+        this.warn(`Bedrock: Paket ${name} vom Server konnte nicht gelesen werden und wird ignoriert (wird vom Bot nicht gebraucht); ${error.message}`);
+      }
+      return true;
+    }
     if (!(error instanceof BedrockPacketReadError) || !this.isSpawned() ||
       !error.packetName || !recoverableGamePackets.has(error.packetName) ||
       !/\bInvalid tag:\s*\d+\s*>\s*20\b/.test(error.decodeMessage)) return false;

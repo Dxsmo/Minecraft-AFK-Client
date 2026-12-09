@@ -122,6 +122,27 @@ it("keeps truncated, pre-spawn and unrelated errors terminal", () => {
   expect(recovery.recover(new Error("Invalid tag: 115 > 20"))).toBe(false);
 });
 
+it("skips an unreadable packet the bot never uses (26.70 server_script_debug_drawer) and keeps the session", () => {
+  const { client, serializer, errors, warnings } = setup("1.26.51");
+  const health: number[] = [];
+  client.on("set_health", packet => health.push(packet.health));
+  // server_script_debug_drawer (0x148) whose string length is far beyond the packet, as logged.
+  const broken = Buffer.concat([Buffer.from([0xc8, 0x02]), Buffer.from([0xb0, 0x80, 0x80, 0x80, 0x02]), Buffer.alloc(80)]);
+  const batch = new Framer(client);
+  batch.addEncodedPackets([broken, serializer.createPacketBuffer({ name: "set_health", params: { health: 7 } })]);
+  installBedrockFrameValidation();
+  Connection.prototype.handle.call(client, batch.encode());
+  expect(client.close).not.toHaveBeenCalled();
+  expect(errors).toEqual([]);
+  expect(health).toEqual([7]);
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]).toContain("server_script_debug_drawer");
+  // A second one stays silent.
+  const again = new Framer(client); again.addEncodedPackets([broken]);
+  Connection.prototype.handle.call(client, again.encode());
+  expect(warnings).toHaveLength(1); expect(errors).toEqual([]);
+});
+
 it("rejects incomplete batch frames before allocating an uninitialized payload", () => {
   installBedrockFrameValidation();
   expect(() => Framer.getPackets(Buffer.from([8, 0x38, 0]))).toThrow("8 bytes declared, 2 available");
