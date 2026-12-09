@@ -157,6 +157,8 @@ model MinecraftAccount {
   autoSellEnabled            Boolean      @default(false)
   autoSellIntervalSeconds    Float        @default(60)
   autoSellCommand            String       @default("/sell")
+  // OLD: /sell every interval, shift, close. NEW: menu stays open, sell button every interval.
+  autoSellMode               String       @default("OLD")
   // Last confirmed sale survives earnings-history cleanup and client restarts.
   lastSellAt                 DateTime?
   // Legacy daily auto-home scheduler columns, unused.

@@ -92,8 +92,12 @@ export function startMineflayer(config: Config, emit: BotOutput, ended: (code: n
       if (closed) return;
       // Heartbeats confirm a completed behavior pass, not just a live timer.
       if (Date.now() - lastHeartbeat >= 15_000) { lastHeartbeat = Date.now(); emit({ type: "heartbeat" }); }
-      if (behaviors.ownsInteraction || bot.currentWindow) gateway.suspendButton();
-      else void gateway.tickButton().catch(warn);
+      // The kept /sell menu (new AutoSell mode) stays open all the time; the
+      // auto button keeps working there. Any other menu pauses it.
+      const window = bot.currentWindow;
+      const keptOpen = !!window && behaviors.keptMenu !== null && gateway.menuIdOf(window) === behaviors.keptMenu;
+      if (behaviors.ownsInteraction || (window && !keptOpen)) gateway.suspendButton();
+      else void gateway.tickButton(Date.now(), keptOpen).catch(warn);
     })().catch(warn).finally(() => { busy = false; });
   }, 50);
 

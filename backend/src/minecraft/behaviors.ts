@@ -5,7 +5,9 @@ import { getSpawnerType, SPAWNER_INTERVAL_MAX_MINUTES, SPAWNER_TYPES } from "../
 import { ChatBudget } from "../minecraft/chatBudget.js";
 
 export type BehaviorConfig = { crouch_enabled?: boolean; auto_button?: "off" | "left" | "right"; autosell_enabled?: boolean;
-  autosell_interval_seconds?: number; autosell_command?: string; spawner_type?: string; spawner_drop_items?: string[]; spawner_sell_items?: string[];
+  autosell_interval_seconds?: number; autosell_command?: string;
+  /** "new": the /sell menu stays open; items are shifted in continuously and its sell button is clicked every interval. */
+  autosell_mode?: "old" | "new"; spawner_type?: string; spawner_drop_items?: string[]; spawner_sell_items?: string[];
   /** Master switch of the spawner emptier: nothing spawner-related runs while false. */
   spawner_enabled?: boolean;
   /** "manual": only the Clean-Spawner button; "interval": also one complete emptying every spawner_interval_minutes. */
@@ -41,6 +43,21 @@ const SPAWNER_CONFIRM_MS = 3000;
 const SPAWNER_ONCE_LIMIT_MS = 120_000;
 /** A spawner of another type is skipped this long (or until the type setting changes). */
 const SPAWNER_WRONG_TYPE_MS = 24 * 3_600_000;
+/** New AutoSell mode: the sell button of the /sell menu (row 4, slot 9). */
+export const KEEP_SELL_BUTTON_SLOT = 35;
+/** Reopen delay after the kept /sell menu was closed (teleport, server, spawner). */
+const KEEP_REOPEN_MS = 1500;
+/** A shift click is judged after the server had time to correct a prediction. */
+const KEEP_CHECK_MS = 400;
+const KEEP_RECORD_MS = 2000;
+/** An item that comes back this often is not accepted by the sell menu. */
+const KEEP_BOUNCES = 3;
+const KEEP_REJECT_MS = 10 * 60_000;
+/** A full menu is sold right away, but never faster than this. */
+const KEEP_FULL_CLICK_MS = 250;
+type KeepShift = { itemId: string; count: number; at: number };
+type Keep = { requested: number; menu: string | null; opened: number; layout: Set<number> | null; button: string | null;
+  nextClick: number; lastClick: number; shifts: Map<number, KeepShift> };
 const plain = (text: string) => tooltipText(text).trim();
 const sellTitle = (text: string) => /^(items verkaufen|sell)$/i.test(plain(text));
 const teleportSuccess = (text: string) => /^(?:<(?:HugoSMP)>|\[HugoSMP\])?\s*(?:Du wurdest zu deinem Home .+ teleportiert!|[^:]+ hat deine Teleportations-Anfrage angenommen!|Du hast die Teleportations-Anfrage von .+ angenommen!)$/i.test(plain(text));
@@ -76,24 +93,47 @@ export class AutomationBehaviors {
   private spawnerWarnings = new Map<string, number>();
   /** Spawners in reach that turned out to be another type: position → skip until. */
   private wrongSpawners = new Map<string, number>();
+  /** New AutoSell mode: the /sell menu kept open (null while closed). */
+  private keep: Keep | null = null;
+  private nextKeepOpen = 0;
+  private keepAnnounced = false;
+  /** Item ids the sell menu sent back: bounce count, and skip-until once rejected. */
+  private keepBounces = new Map<string, number>();
+  private keepRejected = new Map<string, number>();
+  private keepLogs = new Map<string, number>();
+  /** False when the gateway records chat into a budget it shares with us. */
+  private readonly ownBudget: boolean;
 
-  constructor(config: BehaviorConfig, private game: GameGateway, private emit: BotOutput, private clock = Date.now) {
+  constructor(config: BehaviorConfig, private game: GameGateway, private emit: BotOutput, private clock = Date.now, budget?: ChatBudget) {
     this.cfg = { ...config };
-    this.chatBudget = new ChatBudget(clock);
+    this.chatBudget = budget ?? new ChatBudget(clock);
+    this.ownBudget = !budget;
   }
 
   async configure(config: BehaviorConfig): Promise<void> {
-    const changed = config.autosell_enabled !== this.cfg.autosell_enabled || config.autosell_interval_seconds !== this.cfg.autosell_interval_seconds || config.autosell_command !== this.cfg.autosell_command;
+    const modeChanged = (config.autosell_mode ?? "old") !== (this.cfg.autosell_mode ?? "old");
+    const changed = config.autosell_enabled !== this.cfg.autosell_enabled || config.autosell_interval_seconds !== this.cfg.autosell_interval_seconds || config.autosell_command !== this.cfg.autosell_command || modeChanged;
     const wasInterval = this.spawnerInterval, previousMinutes = this.cfg.spawner_interval_minutes;
     if (config.spawner_type !== this.cfg.spawner_type) this.wrongSpawners.clear();
     this.cfg = { ...config };
     await this.game.held(this.cfg);
-    if (!config.autosell_enabled) await this.cancelSell();
-    if (changed) this.nextSell = this.clock();
+    if (!config.autosell_enabled || modeChanged) await this.cancelSell();
+    if (!this.keepMode) await this.cancelKeep();
+    if (modeChanged) { this.keepAnnounced = false; this.keepBounces.clear(); this.keepRejected.clear(); }
+    if (changed) {
+      this.nextSell = this.nextKeepOpen = this.clock();
+      if (this.keep) this.keep.nextClick = Math.min(this.keep.nextClick, this.clock() + this.keepIntervalMs);
+    }
     // Switching the interval on (or changing it) empties right away, then every interval.
     if (this.spawnerInterval && (!wasInterval || previousMinutes !== config.spawner_interval_minutes)) this.nextIntervalAt = this.clock();
     if (this.spawner && !this.spawnerActive) await this.stopSpawner("Spawner-Entleerer deaktiviert; Menü geschlossen");
   }
+
+  /** New AutoSell mode: /sell stays open and its sell button is clicked every interval. */
+  get keepMode(): boolean { return !!this.cfg.autosell_enabled && this.cfg.autosell_mode === "new" && !this.game.nativeAutosell; }
+  /** Menu id of the kept /sell menu while it is open (auto button may keep working there). */
+  get keptMenu(): string | null { return this.keep?.menu ?? null; }
+  private get keepIntervalMs(): number { return Math.max(250, (this.cfg.autosell_interval_seconds ?? 60) * 1000); }
 
   /** The spawner emptier is switched on and has a spawner type. */
   get spawnerActive(): boolean { return !!this.cfg.spawner_enabled && !!this.cfg.spawner_type; }
@@ -115,7 +155,7 @@ export class AutomationBehaviors {
   transition(): void {
     this.resetTasks();
     this.readyAt = this.clock() + 2000;
-    this.nextSell = this.readyAt;
+    this.nextSell = this.nextKeepOpen = this.readyAt;
     this.nextSneak = 0;
     this.nextIntervalAt = this.readyAt + 3000;
     this.scheduleSneak();
@@ -156,7 +196,7 @@ export class AutomationBehaviors {
     }
     if (/^(?:\[HugoSMP\]\s*)?Du kannst dies nicht tun, weil dein Inventar gerade gespeichert oder geladen wird[.!]?$/i.test(plain(message))) {
       this.resetTasks(); this.inventoryBlockedUntil = this.clock() + 2000;
-      this.readyAt = this.inventoryBlockedUntil; this.nextSell = this.readyAt;
+      this.readyAt = this.inventoryBlockedUntil; this.nextSell = this.nextKeepOpen = this.readyAt;
     }
   }
 
@@ -166,7 +206,7 @@ export class AutomationBehaviors {
     if (this.sneakChecks.length > 64) this.sneakChecks.shift();
   }
 
-  private resetTasks(): void { this.generation++; this.sell = null; this.foreground = null; this.spawner = null; }
+  private resetTasks(): void { this.generation++; this.sell = null; this.foreground = null; this.spawner = null; this.keep = null; }
 
   /** Native AutoSell has its own game-thread timer. Idle maintenance must not
    * repeatedly run the backend sale loop for every incoming world snapshot. */
@@ -217,7 +257,7 @@ export class AutomationBehaviors {
     }
     if (now < this.inventoryBlockedUntil) return;
     const paused = now >= this.pauseStart && now < this.pauseEnd;
-    if (paused) { await this.cancelSell(); return; }
+    if (paused) { await this.cancelSell(); await this.cancelKeep(); return; }
     if (now < this.readyAt) return;
     if (this.foreground) { await this.tickForeground(now); return; }
     if (this.spawner) { await this.tickSpawner(now); return; }
@@ -228,7 +268,8 @@ export class AutomationBehaviors {
       return;
     }
     if (!this.cfg.autosell_enabled || now < this.manualUntil) return;
-    if (!this.game.nativeAutosell) await this.tickSell(now);
+    if (this.keepMode) await this.tickKeep(now);
+    else if (!this.game.nativeAutosell) await this.tickSell(now);
   }
 
   private creditReady(now: number): boolean {
@@ -242,7 +283,7 @@ export class AutomationBehaviors {
     if (automatic && text !== "/sell") throw new Error("Automatic commands are limited to /sell");
     if (isBlockedAfkCommand(text)) { this.emit({ type: "warning", message: AFK_BLOCK_MESSAGE }); throw new Error("/afk ist gesperrt"); }
     await this.game.chat(text);
-    this.chatBudget.record();
+    if (this.ownBudget) this.chatBudget.record();
     if (!automatic) this.commandCredits--;
   }
 
@@ -251,7 +292,7 @@ export class AutomationBehaviors {
       // The native SendChat action atomically pauses selling and closes its
       // actual current menu. Inventory telemetry/settings writes must not hold
       // or discard a typed command, including during server loading locks.
-      this.sell = null; this.foreground = null; this.spawner = null;
+      this.sell = null; this.foreground = null; this.spawner = null; this.keep = null;
       await this.dispatch(command.text);
       this.manualUntil = this.clock() + 5000;
       if (/^\/(?:tpaccept|tpyes)(?:\s|$)/i.test(command.text)) this.scheduleSneak();
@@ -263,6 +304,7 @@ export class AutomationBehaviors {
     this.sell = null;
     this.foreground = null;
     this.spawner = null;
+    this.keep = null;
     const inventory = await this.game.inventory().catch(error => {
       // Typed commands need no inventory snapshot. Keep menu-dependent tasks
       // strict, but don't discard /home etc. during a telemetry resync.
@@ -436,6 +478,8 @@ export class AutomationBehaviors {
         : "Spawner: Spawner-Entleerer ist in den Einstellungen deaktiviert" });
       return;
     }
+    // A kept /sell menu is closed for the run and reopened afterwards.
+    this.keep = null;
     if (previousMenu === undefined) {
       const inventory = await this.game.inventory();
       if (generation !== this.generation) return;
@@ -615,6 +659,144 @@ export class AutomationBehaviors {
     if (this.spawner !== job) return;
     job.pending.at = this.clock();
     job.next = this.clock() + SPAWNER_STEP_MS;
+  }
+
+  // --- AutoSell, new mode ----------------------------------------------------
+
+  private keepLog(message: string, type: "warning" | "behavior_log" = "behavior_log", everyMs = 60_000): void {
+    const now = this.clock();
+    if (now - (this.keepLogs.get(message) ?? -Infinity) < everyMs) return;
+    this.keepLogs.set(message, now);
+    this.emit({ type, message });
+  }
+
+  private async cancelKeep(): Promise<void> {
+    const keep = this.keep; this.keep = null;
+    if (keep?.menu) await this.closeOwned(keep.menu).catch(() => {});
+  }
+
+  /** /sell once, keep its menu open, shift every item in as soon as it
+   * arrives and click the sell button (row 4, slot 9) every interval, or right
+   * away when the menu is full. A closed menu is reopened. Items the menu sends
+   * back are skipped for a while instead of being clicked endlessly. */
+  private async tickKeep(now: number): Promise<void> {
+    const generation = this.generation;
+    let inventory: GameInventory;
+    try { inventory = await this.game.inventory(); } catch { return; } // Still synchronizing.
+    if (generation !== this.generation || !this.keepMode) return;
+    now = this.clock();
+    let keep = this.keep;
+    const open = inventory.containerSlots.length > 0;
+    if (!open) {
+      if (keep?.menu) {
+        // Closed by a teleport, the server or a player: open it again shortly.
+        this.keep = null; this.nextKeepOpen = Math.max(this.nextKeepOpen, now + KEEP_REOPEN_MS);
+        return;
+      }
+      if (keep) {
+        if (now - keep.requested < 10_000) return;
+        this.keep = null; this.nextKeepOpen = now + 5000;
+        this.keepLog("AutoSell (neu): Verkaufsmenü hat nicht rechtzeitig geantwortet; versuche es weiter", "warning", 30_000);
+        return;
+      }
+      if (now < this.nextKeepOpen) return;
+      // Reopening never outruns the server's chat spam limit.
+      if (!this.chatBudget.allows()) { this.nextKeepOpen = now + this.chatBudget.waitMs(); return; }
+      const request: Keep = { requested: now, menu: null, opened: 0, layout: null, button: null, nextClick: 0, lastClick: -Infinity, shifts: new Map() };
+      this.keep = request;
+      try { await this.dispatch("/sell", true); }
+      catch (error) { if (this.keep === request) this.keep = null; this.nextKeepOpen = this.clock() + 5000; throw error; }
+      if (this.keep === request) request.requested = this.clock();
+      return;
+    }
+    if (keep?.menu !== inventory.menuId) {
+      // Only the answer to our own /sell is kept: its layout (button, panes)
+      // is read before anything is shifted in.
+      const answered = !!keep && keep.menu === null && now - keep.requested < 10_000;
+      if (!answered) {
+        if (keep?.menu) this.keep = keep = null;
+        if (sellTitle(inventory.title)) {
+          // A sell menu left open from before a teleport/reset: open it fresh.
+          this.keep = null;
+          await this.game.close(inventory.menuId).catch(() => {});
+          this.nextKeepOpen = Math.max(this.nextKeepOpen, this.clock() + 500);
+          return;
+        }
+        // Someone else's menu stays untouched; a pending /sell times out.
+        if (keep && now - keep.requested >= 10_000) {
+          this.keep = null; this.nextKeepOpen = now + 5000;
+          this.keepLog("AutoSell (neu): Verkaufsmenü hat nicht rechtzeitig geantwortet; versuche es weiter", "warning", 30_000);
+        }
+        return;
+      }
+      keep = this.keep = { requested: keep?.requested ?? now, menu: inventory.menuId, opened: now, layout: null, button: null,
+        nextClick: now + this.keepIntervalMs, lastClick: -Infinity, shifts: new Map() };
+      if (!this.keepAnnounced) {
+        this.keepAnnounced = true;
+        this.emit({ type: "behavior_log", message: `AutoSell (neu): Verkaufsmenü bleibt offen; Items werden laufend hineingeschoben, Verkaufen-Button alle ${this.keepIntervalMs / 1000}s` });
+      }
+    }
+    const menu = inventory.menuId;
+    const container = new Set(inventory.containerSlots);
+    const player = new Set(inventory.playerSlots);
+    const top = inventory.slots.filter(slot => container.has(slot.slot) && slot.count > 0);
+    const buttonSlot = inventory.containerSlots[KEEP_SELL_BUTTON_SLOT];
+    if (!keep.layout) {
+      // The menu's own items (button, glass panes) arrive after the open packet.
+      if (!top.length && now - keep.opened < 1000) return;
+      keep.layout = new Set(top.map(slot => slot.slot));
+      const button = top.find(slot => slot.slot === buttonSlot);
+      keep.button = button?.itemId ?? null;
+      if (button) this.keepLog(`AutoSell (neu): Verkaufen-Button in Reihe 4, Slot 9: ${plain(button.displayName) || button.itemId} (${button.itemId.replace(/^minecraft:/, "")})`, "behavior_log", 3_600_000);
+      else this.keepLog("AutoSell (neu): In Reihe 4, Slot 9 des Verkaufsmenüs liegt kein Button; Items werden nur hineingeschoben", "warning", 600_000);
+    }
+    const layout = keep.layout;
+    const inMenu = (itemId: string) => top.some(slot => slot.itemId === itemId && !layout.has(slot.slot));
+    // Judge earlier shift clicks once the server could have sent an item back.
+    for (const [slot, shift] of keep.shifts) {
+      const age = now - shift.at;
+      if (age < KEEP_CHECK_MS) continue;
+      if (inMenu(shift.itemId)) { this.keepBounces.delete(shift.itemId); keep.shifts.delete(slot); continue; }
+      const back = inventory.slots.find(item => item.slot === slot);
+      if (back && back.itemId === shift.itemId && back.count >= shift.count) {
+        keep.shifts.delete(slot);
+        const bounces = (this.keepBounces.get(shift.itemId) ?? 0) + 1;
+        if (bounces < KEEP_BOUNCES) { this.keepBounces.set(shift.itemId, bounces); continue; }
+        this.keepBounces.delete(shift.itemId);
+        this.keepRejected.set(shift.itemId, now + KEEP_REJECT_MS);
+        this.keepLog(`AutoSell (neu): ${plain(back.displayName) || shift.itemId} wird vom Verkaufsmenü nicht angenommen; wird 10 Minuten übersprungen`, "behavior_log", KEEP_REJECT_MS);
+        continue;
+      }
+      if (age >= KEEP_RECORD_MS) keep.shifts.delete(slot);
+    }
+    for (const [itemId, until] of this.keepRejected) if (until <= now) this.keepRejected.delete(itemId);
+    const free = inventory.containerSlots.filter(slot => !layout.has(slot) && !top.some(item => item.slot === slot)).length;
+    const button = top.find(slot => slot.slot === buttonSlot);
+    const content = top.some(slot => !layout.has(slot.slot));
+    if (content && button && button.itemId === keep.button
+      && (now >= keep.nextClick || (!free && now - keep.lastClick >= KEEP_FULL_CLICK_MS))) {
+      keep.lastClick = now; keep.nextClick = now + this.keepIntervalMs;
+      // Items that were in flight are sold or come back; neither is a rejection.
+      keep.shifts.clear();
+      try { await this.game.click(menu, buttonSlot, "left"); }
+      catch { if (this.keep === keep) keep.nextClick = this.clock() + KEEP_FULL_CLICK_MS; }
+      return;
+    }
+    if (!free) return;
+    const items = inventory.slots.filter(slot => player.has(slot.slot) && slot.count > 0 && !keep!.shifts.has(slot.slot)
+      && !this.keepRejected.has(slot.itemId)).slice(0, free);
+    if (!items.length) return;
+    for (const item of items) keep.shifts.set(item.slot, { itemId: item.itemId, count: item.count, at: now });
+    // All stacks in one go; the server owns what is accepted.
+    const results = await Promise.allSettled(items.map(item => this.game.click(menu, item.slot, "transfer")));
+    if (this.keep !== keep) return;
+    const sent = this.clock();
+    items.forEach((item, index) => {
+      const shift = keep!.shifts.get(item.slot);
+      if (!shift) return;
+      if (results[index].status === "rejected") keep!.shifts.delete(item.slot);
+      else shift.at = sent;
+    });
   }
 
   private async closeOwned(menu: string): Promise<void> {

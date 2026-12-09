@@ -56,6 +56,8 @@ export class BehaviorState {
   private cfg: BehaviorConfig;
   private cleaner: AutomationBehaviors;
   private cleanerBusy = false;
+  /** Whether the shared scheduler currently runs the new AutoSell mode. */
+  private cleanerSells = false;
 
   private spawned = false;
   private lastHeartbeatAt = 0;
@@ -86,6 +88,7 @@ export class BehaviorState {
       autosell_enabled: config.autosell_enabled ?? false,
       autosell_interval_seconds: config.autosell_interval_seconds ?? 60,
       autosell_command: config.autosell_command ?? "/sell",
+      autosell_mode: config.autosell_mode ?? "old",
       spawner_type: config.spawner_type,
       spawner_drop_items: config.spawner_drop_items,
       spawner_sell_items: config.spawner_sell_items,
@@ -94,19 +97,28 @@ export class BehaviorState {
       spawner_interval_minutes: config.spawner_interval_minutes,
     };
     this.cleaner = new AutomationBehaviors(this.cleanerConfig(), {
-      held: async () => {}, sneak: async () => {}, chat: async text => this.sender.command(text),
+      held: async () => {}, sneak: async () => {},
+      chat: async text => {
+        // The new AutoSell mode's own /sell: its menu belongs to automation.
+        if (text === "/sell") this.inventory.request(Date.now());
+        this.sender.command(text);
+      },
       inventory: async () => this.inventory.snapshot(id => this.autoButton.itemName(id)),
       click: async (menu, slot, action) => this.inventory.clickMenu(menu, slot, action),
       close: async menu => this.inventory.closeMenu(menu),
       // Held sneak keeps running in onTick; it is lifted for one click only
       // when the server ignored a sneaking click.
       openSpawner: async (releaseSneak, skip, prefer) => this.autoButton.openNearestSpawner(releaseSneak && !!this.cfg.crouch_enabled, skip, prefer),
-    }, event => emit(event as OutEvent));
+    }, event => emit(event as OutEvent), Date.now, sender.chatBudget);
   }
+
+  /** New AutoSell mode: the shared scheduler keeps /sell open (Java does the same). */
+  private get keepSell(): boolean { return !!this.cfg.autosell_enabled && this.cfg.autosell_mode === "new"; }
 
   private cleanerConfig() { return { spawner_type: this.cfg.spawner_type, spawner_enabled: this.cfg.spawner_enabled, spawner_mode: this.cfg.spawner_mode,
     spawner_interval_minutes: this.cfg.spawner_interval_minutes, crouch_enabled: this.cfg.crouch_enabled,
-    spawner_drop_items: this.cfg.spawner_drop_items, spawner_sell_items: this.cfg.spawner_sell_items }; }
+    spawner_drop_items: this.cfg.spawner_drop_items, spawner_sell_items: this.cfg.spawner_sell_items,
+    autosell_enabled: this.cleanerSells, autosell_mode: "new" as const, autosell_interval_seconds: this.cfg.autosell_interval_seconds }; }
 
   private cancelCleaner(): void { this.autoButton.cancelSpawner(); this.cleaner.cancelForeground(); }
 
@@ -122,7 +134,11 @@ export class BehaviorState {
       this.cfg.autosell_enabled !== cfg.autosell_enabled ||
       this.cfg.autosell_interval_seconds !== cfg.autosell_interval_seconds ||
       this.cfg.autosell_command !== cfg.autosell_command;
+    const modeChanged = (this.cfg.autosell_mode ?? "old") !== (cfg.autosell_mode ?? "old");
     this.cfg = { ...cfg };
+    // Switching modes ends whatever sale the other mode had open.
+    if (modeChanged) this.inventory.interrupt();
+    this.cleanerSells = this.keepSell && !this.sellRestartPaused(Date.now());
     void this.cleaner.configure(this.cleanerConfig());
     this.autoButton.configure(cfg.auto_button);
     if (!cfg.autosell_enabled) this.inventory.interrupt();
@@ -230,6 +246,26 @@ export class BehaviorState {
     }
     if (!this.spawned || now < this.automationReadyAt || now < this.manualAutosellPauseUntil) return;
 
+    if (this.keepSell) {
+      // New AutoSell mode: the shared scheduler keeps /sell open and runs the
+      // spawner emptier in between (it closes the menu and reopens it after).
+      const sells = !this.sellRestartPaused(now);
+      if (sells !== this.cleanerSells) { this.cleanerSells = sells; void this.cleaner.configure(this.cleanerConfig()); }
+      this.inventory.keptMenu = this.cleaner.keptMenu;
+      if (!this.cleanerBusy) {
+        const task = this.queue.shift();
+        if (task) this.runForeground(task, now);
+        this.cleanerBusy = true;
+        void this.cleaner.tick().catch(error => {
+          this.cancelCleaner();
+          emit({ type: "warning", message: `AutoSell/Spawner: ${error instanceof Error ? error.message : String(error)}` });
+        }).finally(() => { this.cleanerBusy = false; this.inventory.keptMenu = this.cleaner.keptMenu; });
+      }
+      return;
+    }
+    if (this.cleanerSells) { this.cleanerSells = false; void this.cleaner.configure(this.cleanerConfig()); }
+    this.inventory.keptMenu = null;
+
     // An interval emptying waits until a running sale has finished.
     if (this.cleaner.hasForegroundWork || this.cleanerBusy || (this.cleaner.wantsSpawner && !this.inventory.busy)) {
       if (!this.cleanerBusy) {
@@ -315,6 +351,8 @@ export class BehaviorState {
     }
 
   }
+
+  private sellRestartPaused(now: number): boolean { return now >= this.restartPauseStart && now < this.restartPauseEnd; }
 
   private postponeAutomation(until: number): void {
     this.automationReadyAt = Math.max(this.automationReadyAt, until);

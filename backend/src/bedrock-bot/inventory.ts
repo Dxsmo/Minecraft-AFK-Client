@@ -54,13 +54,16 @@ export class BedrockInventory {
   private multiplierScan: { deadline: number; windowId: WindowId | null } | null = null;
   private menuGeneration = 0;
   private foregroundRequest: { id: number; menu: string; slot: number; item: BedrockItem } | null = null;
+  /** The /sell menu the new AutoSell mode keeps open (snapshot menu id). */
+  keptMenu: string | null = null;
   constructor(private sender: BotSender) {}
 
   get busy(): boolean { return this.requestedAt != null || !!this.container?.owned; }
   get blocked(): boolean { return !!this.container && !this.container.owned; }
   get synchronized(): boolean { return !this.needsFullPlayerContent; }
   get readingMultipliers(): boolean { return this.multiplierScan !== null; }
-  get mouseBlocked(): boolean { return !!this.container || this.needsFullPlayerContent; }
+  /** Any open menu pauses the auto button, except the kept /sell menu. */
+  get mouseBlocked(): boolean { return (!!this.container && this.menuIdentity() !== this.keptMenu) || this.needsFullPlayerContent; }
   get mouseHand(): { slot: number; item: BedrockItem } | null {
     const item = this.player?.[this.hotbarSlot];
     return item && !this.needsFullPlayerContent ? { slot: this.hotbarSlot, item: { ...item } } : null;
@@ -361,8 +364,12 @@ export class BedrockInventory {
     const index = fromPlayer ? slot - menu.items.length : slot;
     const item = fromPlayer ? this.player?.[index] : menu.items[index];
     if (!present(item) || (fromPlayer && index >= 36)) throw new Error("Menü oder Inventarplatz nicht mehr verfügbar");
+    if (action === "transfer") {
+      if (!fromPlayer) throw new Error("Nur Items aus dem Spielerinventar können verschoben werden");
+      this.transferToMenu(menu.items, index, item);
+      return;
+    }
     if (this.foregroundRequest) throw new Error("Vorherige Inventaraktion noch nicht bestätigt");
-    if (action === "transfer") throw new Error("Spawner-Transfer wird nicht unterstützt");
     if (fromPlayer && action !== "drop") throw new Error("Nur Droppen aus dem Spielerinventar wird unterstützt");
     const count = Math.min(255, item.count!);
     if (this.sender.authoritativeInventory) {
@@ -385,6 +392,39 @@ export class BedrockInventory {
       ];
       if (!this.sender.packet("inventory_transaction", { transaction: { legacy: { legacy_request_id: 0 }, transaction_type: "normal", actions } })) throw new Error("Inventaraktion konnte nicht gesendet werden");
     }
+  }
+
+  /** Shift-click equivalent for the kept /sell menu: one player stack into a
+   * free menu slot. Several may be in flight; the server's responses and
+   * inventory packets stay authoritative (no depletion is predicted). */
+  private transferToMenu(items: BedrockItem[], source: number, item: BedrockItem): void {
+    const now = Date.now();
+    for (const pending of this.pending.values()) if (now - pending.sentAt >= 2_000) this.pending.delete(pending.id);
+    const inFlight = [...this.pending.values()];
+    if (inFlight.some(pending => pending.source === source)) throw new Error("Item-Transfer läuft noch");
+    const reserved = new Set(inFlight.map(pending => pending.destination));
+    const destination = items.findIndex((slot, index) => !present(slot) && !reserved.has(index));
+    if (destination < 0) throw new Error("Verkaufsmenü ist voll");
+    const requestId = this.nextRequestId--;
+    const count = Math.min(255, item.count!);
+    let sent: boolean;
+    if (this.sender.authoritativeInventory) {
+      if (!Number.isInteger(item.stack_id) || item.stack_id! <= 0) throw new Error("Stack-ID fehlt; warte auf Inventarsynchronisation");
+      const slot = (container_id: string, index: number, stack_id: number) => ({ slot_type: { container_id }, slot: index, stack_id });
+      sent = this.sender.packet("item_stack_request", { requests: [{ request_id: requestId,
+        actions: [{ type_id: "place", count, source: slot("hotbar_and_inventory", source, item.stack_id!), destination: slot("container", destination, 0) }],
+        custom_names: [], cause: "chat_public",
+      }] });
+    } else {
+      sent = this.sender.packet("inventory_transaction", { transaction: {
+        legacy: { legacy_request_id: 0 }, transaction_type: "normal", actions: [
+          { source_type: "container", inventory_id: "inventory", slot: source, old_item: item, new_item: empty() },
+          { source_type: "container", inventory_id: this.container!.id, slot: destination, old_item: empty(), new_item: item },
+        ],
+      } });
+    }
+    if (!sent) throw new Error("Item-Transfer konnte nicht gesendet werden");
+    this.pending.set(requestId, { id: requestId, source, destination, item: { ...item }, sentAt: now });
   }
 
   private close(): void {

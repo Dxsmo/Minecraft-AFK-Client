@@ -53,6 +53,8 @@ export interface ClientRuntimeConfig {
   autoSellEnabled: boolean;
   autoSellIntervalSeconds: number;
   autoSellCommand: string;
+  /** OLD: /sell per interval; NEW: menu stays open, sell button per interval. */
+  autoSellMode: "OLD" | "NEW";
   /** Configured spawner type id ("" = unconfigured, uses the legacy clear-all). */
   spawnerType: string;
   /** Item ids to throw out of the spawner when it is cleared. */

@@ -53,6 +53,9 @@ export class MineflayerGateway implements GameGateway {
     return id;
   }
 
+  /** Identity of a window as inventory() reports it. */
+  menuIdOf(window: Window): string { return this.identity(window); }
+
   async inventory(): Promise<GameInventory> {
     const window = this.bot.currentWindow ?? this.bot.inventory;
     if (!window) throw new Error("Inventar wird noch synchronisiert");
@@ -140,10 +143,10 @@ export class MineflayerGateway implements GameGateway {
 
   /** Vanilla-like repeat intervals; no overlapping digs/use operations and no
    * background clicks into an automation or manually opened container. */
-  async tickButton(now = Date.now()): Promise<void> {
+  async tickButton(now = Date.now(), throughMenu = false): Promise<void> {
     if (!this.cfg.auto_button || this.cfg.auto_button === "off" || now < this.nextButton) return;
     if (this.buttonBusy) return;
-    if (this.bot.currentWindow || !this.bot.entity || this.bot._client.state !== "play") return;
+    if ((this.bot.currentWindow && !throughMenu) || !this.bot.entity || this.bot._client.state !== "play") return;
     this.nextButton = now + 250;
     this.buttonBusy = true;
     try {

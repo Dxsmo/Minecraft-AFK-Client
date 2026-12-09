@@ -30,6 +30,7 @@ export function AccountSettingsPanel({
   const [autoReconnect, setAutoReconnect] = useState(account.autoReconnect);
   const [autoSellEnabled, setAutoSellEnabled] = useState(account.autoSellEnabled);
   const [autoSellIntervalSeconds, setAutoSellIntervalSeconds] = useState(account.autoSellIntervalSeconds);
+  const [autoSellMode, setAutoSellMode] = useState<"OLD" | "NEW">(account.autoSellMode === "NEW" ? "NEW" : "OLD");
   const [spawnerType, setSpawnerType] = useState(account.spawnerType ?? "");
   const [spawnerActions, setSpawnerActions] = useState<Record<string, SpawnerAction>>(
     account.spawnerActions ?? {},
@@ -64,6 +65,7 @@ export function AccountSettingsPanel({
         autoSellEnabled,
         autoSellIntervalSeconds,
         autoSellCommand: "/sell",
+        autoSellMode,
         spawnerType,
         spawnerActions,
         spawnerEnabled,
@@ -120,7 +122,7 @@ export function AccountSettingsPanel({
       icon: "activity",
       on: crouchEnabled,
     },
-    { id: "autosell", label: "Auto-sell", icon: "tag", on: autoSellEnabled },
+    { id: "autosell", label: "Auto-sell", icon: "tag", on: autoSellEnabled, meta: autoSellEnabled ? (autoSellMode === "NEW" ? "neu" : "alt") : undefined },
     { id: "autobutton", label: "Auto button", icon: "activity", on: autoButton !== "OFF" },
     {
       id: "spawner",
@@ -299,12 +301,32 @@ export function AccountSettingsPanel({
               <>
                 <Toggle
                   label="Enabled"
-                  description="Verkauft pro Durchlauf das gesamte Inventar über /sell und schließt danach das Menü. Das Intervall bestimmt den Abstand zwischen den Verkaufsstarts. Bei einem Fehler wird der Verkauf erneut versucht."
+                  description={autoSellMode === "NEW"
+                    ? "Öffnet /sell einmal und lässt das Menü offen. Alle Items werden laufend so schnell wie möglich hineingeschoben; das Intervall bestimmt, wie oft der Verkaufen-Button (Reihe 4, Slot 9) gedrückt wird. Ist das Menü voll, wird sofort verkauft."
+                    : "Verkauft pro Durchlauf das gesamte Inventar über /sell und schließt danach das Menü. Das Intervall bestimmt den Abstand zwischen den Verkaufsstarts. Bei einem Fehler wird der Verkauf erneut versucht."}
                   checked={autoSellEnabled}
                   onChange={setAutoSellEnabled}
                 />
+                <fieldset className="space-y-2">
+                  <legend className="label">Modus</legend>
+                  <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="AutoSell-Modus">
+                    {([
+                      ["OLD", "Alt"],
+                      ["NEW", "Neu"],
+                    ] as const).map(([value, label]) => (
+                      <label key={value} className="cursor-pointer rounded-lg border px-3 py-3 text-center text-sm focus-within:ring-2"
+                        style={{ borderColor: autoSellMode === value ? "var(--accent)" : "var(--border)",
+                          backgroundColor: autoSellMode === value ? "var(--accent-soft)" : "transparent",
+                          color: autoSellMode === value ? "var(--accent)" : "var(--text)" }}>
+                        <input type="radio" name="autosell-mode" value={value} checked={autoSellMode === value}
+                          onChange={() => setAutoSellMode(value)} className="sr-only" />
+                        <span className="block font-medium">{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
                 <p className="text-xs text-slate-400">AutoSell verwendet ausschließlich /sell.</p>
-                <Field label="Interval">
+                <Field label={autoSellMode === "NEW" ? "Verkaufen-Button alle" : "Interval"}>
                   <NumberInput value={autoSellIntervalSeconds} onChange={setAutoSellIntervalSeconds} min={0.25} max={3600} step={0.05} suffix="s" />
                 </Field>
               </>

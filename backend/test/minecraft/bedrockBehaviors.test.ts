@@ -212,3 +212,46 @@ describe("Bedrock crouch after world transitions", () => {
     expect(sender.send).not.toHaveBeenCalled();
   });
 });
+
+describe("Bedrock AutoSell, new mode (menu stays open)", () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.spyOn(process.stdout, "write").mockImplementation(() => true); });
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
+
+  it("opens /sell once, places every stack into the open menu and clicks the sell button in row 4, slot 9", async () => {
+    const sender = { setSneak: vi.fn(), tickInput: vi.fn(), clearMouseActions: vi.fn(), packet: vi.fn(() => true), command: vi.fn(), send: vi.fn(),
+      chatBudget: new ChatBudget(), authoritativeInventory: true };
+    const behavior = new BehaviorState({ host: "localhost", port: 19132, auth_type: "offline", username: "Bot", cache_dir: "" }, sender as unknown as BotSender);
+    behavior.updateConfig({ autosell_enabled: true, autosell_mode: "new", autosell_interval_seconds: 2 });
+    const step = async (ms = 50) => { await vi.advanceTimersByTimeAsync(ms); behavior.onTick(); await vi.advanceTimersByTimeAsync(0); };
+    const stack = (network_id: number, stack_id: number, count = 64) => ({ network_id, count, stack_id, has_stack_id: 1 });
+    const player = Array.from({ length: 36 }, () => ({ network_id: 0 }));
+    player[3] = stack(500, 11); player[20] = stack(501, 12, 5);
+    behavior.markSpawned();
+    behavior.inventory.onContent({ window_id: 0, input: player });
+    await step(3000); await step();
+    expect(sender.command.mock.calls.filter(([text]) => text === "/sell")).toHaveLength(1);
+    // Geyser shows the 4-row menu as a padded double chest.
+    const menu = Array.from({ length: 54 }, (_, i) => i >= 27 ? stack(i === 35 ? 77 : 102, 900 + i, 1) : { network_id: 0 });
+    behavior.inventory.onOpen({ window_id: 5, window_type: "container" });
+    behavior.inventory.onContent({ window_id: 5, input: menu });
+    await step(); await step();
+    const requests = () => sender.packet.mock.calls.filter(([name]) => name === "item_stack_request").map(([, body]) => (body as any).requests[0].actions[0]);
+    expect(requests()).toEqual([
+      expect.objectContaining({ type_id: "place", count: 64, source: expect.objectContaining({ slot: 3, stack_id: 11 }), destination: expect.objectContaining({ slot: 0 }) }),
+      expect.objectContaining({ type_id: "place", count: 5, source: expect.objectContaining({ slot: 20, stack_id: 12 }), destination: expect.objectContaining({ slot: 1 }) }),
+    ]);
+    // The kept menu never pauses the auto button.
+    expect(behavior.inventory.mouseBlocked).toBe(false);
+    const ids = sender.packet.mock.calls.filter(([name]) => name === "item_stack_request").map(([, body]) => (body as any).requests[0].request_id);
+    behavior.inventory.onResponse({ responses: ids.map((request_id, i) => ({ request_id, status: "ok", containers: [
+      { slot_type: { container_id: "hotbar_and_inventory" }, slots: [{ slot: i ? 20 : 3, count: 0, item_stack_id: 0 }] },
+      { slot_type: { container_id: "container" }, slots: [{ slot: i, count: i ? 5 : 64, item_stack_id: 50 + i }] },
+    ] })) });
+    for (let i = 0; i < 38; i++) await step();
+    expect(requests().filter(action => action.type_id === "take")).toHaveLength(0);
+    for (let i = 0; i < 4; i++) await step();
+    expect(requests().filter(action => action.type_id === "take")).toEqual([expect.objectContaining({ source: expect.objectContaining({ slot: 35, stack_id: 935 }) })]);
+    expect(sender.command.mock.calls.filter(([text]) => text === "/sell")).toHaveLength(1);
+    expect(sender.packet.mock.calls.some(([name]) => name === "container_close")).toBe(false);
+  });
+});

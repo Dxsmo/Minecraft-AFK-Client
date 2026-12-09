@@ -34,6 +34,7 @@ function toRuntimeConfig(account: MinecraftAccount): ClientRuntimeConfig {
     autoSellEnabled: account.autoSellEnabled,
     autoSellIntervalSeconds: account.autoSellIntervalSeconds,
     autoSellCommand: account.autoSellCommand,
+    autoSellMode: account.autoSellMode === "NEW" ? "NEW" : "OLD",
     spawnerType: account.spawnerType,
     spawnerDropItems: spawner.dropItems,
     spawnerSellItems: spawner.sellItems,
