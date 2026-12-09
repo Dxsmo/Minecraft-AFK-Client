@@ -355,7 +355,7 @@ export class BedrockAutoButton {
     if (requests.length) this.sender.packet("subchunk_request", { dimension: this.dimension, origin: center, requests });
   }
 
-  private target(view: PlayerView): { block: any; position: Vec; runtime: number; distance: number; face: number; point: Vec } | null | undefined {
+  private target(view: PlayerView, outlines = true): { block: any; position: Vec; runtime: number; distance: number; face: number; point: Vec } | null | undefined {
     const d = view.direction, o = view.position;
     const visited = new Set<string>();
     for (let distance = 0; distance <= 5; distance += 0.05) {
@@ -370,7 +370,7 @@ export class BedrockAutoButton {
         : { name: `Server-Block ${runtime}`, shapes: [[0, 0, 0, 1, 1, 1]], digTime: () => 1000 };
       // The crosshair aims at outline shapes too: a cobweb, grass or a flower
       // is clicked although it has no collision box (like the vanilla client).
-      const shapes: number[][] = block.shapes?.length ? block.shapes : OUTLINE_ONLY(block.name) ? [[0, 0, 0, 1, 1, 1]] : [];
+      const shapes: number[][] = block.shapes?.length ? block.shapes : outlines && OUTLINE_ONLY(block.name) ? [[0, 0, 0, 1, 1, 1]] : [];
       const hits = shapes.map((s: number[]) => intersect(o, d,
         { x: p.x + s[0], y: p.y + s[1], z: p.z + s[2] }, { x: p.x + s[3], y: p.y + s[4], z: p.z + s[5] }))
         .filter((h): h is { distance: number; face: number } => !!h && h.distance <= 5).sort((a, b) => a.distance - b.distance);
@@ -487,7 +487,8 @@ export class BedrockAutoButton {
       for (const candidate of ordered) {
         const p = candidate.position, distance = candidate.distance;
         const direction = { x: (p.x + 0.5 - view.position.x) / distance, y: (p.y + 0.5 - view.position.y) / distance, z: (p.z + 0.5 - view.position.z) / distance };
-        const target = this.target({ position: view.position, direction });
+        // Cobwebs and plants of a spawner farm never hide a spawner; solid blocks do.
+        const target = this.target({ position: view.position, direction }, false);
         if (!target || key(target.position) !== key(p)) continue;
         if (crouch) { this.sender.setSneak(false); this.sender.tickInput(); }
         try {
