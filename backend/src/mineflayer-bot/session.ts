@@ -4,6 +4,7 @@ import { AutomationBehaviors, type BotOutput } from "../minecraft/behaviors.js";
 import type { Config, Command } from "../bedrock-bot/protocol.js";
 import { MineflayerGateway } from "./gateway.js";
 import { repairWorldHeight } from "./worldHeight.js";
+import { startPhysicsWatchdog } from "./physicsWatchdog.js";
 import { selectJavaVersion } from "../minecraft/versions.js";
 import { microsoftClientOptions } from "../minecraft/microsoftClient.js";
 import { onPositionChange } from "./positionChanges.js";
@@ -44,6 +45,7 @@ export function startMineflayer(config: Config, emit: BotOutput, ended: (code: n
       emit({ type: "behavior_log", message: `Welthöhe korrigiert (${game.dimension}): ${before} → ${game.minY}/${game.height}` });
     }
   });
+  const stopPhysicsWatchdog = startPhysicsWatchdog(bot, message => emit({ type: "behavior_log", message }));
   const behaviors = new AutomationBehaviors(config, gateway, emit);
   behaviors.pause(config.autosell_pause_after_ms ?? 0, config.autosell_resume_after_ms ?? 0);
   let closed = false, spawned = false, busy = false, lastHeartbeat = 0, lastWarning = 0;
@@ -56,7 +58,7 @@ export function startMineflayer(config: Config, emit: BotOutput, ended: (code: n
   };
   const finish = (code: number, event?: Record<string, unknown>) => {
     if (closed) return;
-    closed = true; clearInterval(timer); commands.length = 0; behaviors.dispose(); gateway.dispose();
+    closed = true; clearInterval(timer); stopPhysicsWatchdog(); commands.length = 0; behaviors.dispose(); gateway.dispose();
     if (event) emit(event);
     try { bot.end("AFK client stopped"); } finally { ended(code); }
   };
