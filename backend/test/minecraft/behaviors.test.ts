@@ -313,7 +313,7 @@ describe("Minecraft automation", () => {
     f.inventory(spawnerMenu([slot(0, "minecraft:beef"), slot(1, "minecraft:bone")])); f.advance(400); await f.engine.tick();
     expect(f.game.click).not.toHaveBeenCalled();
     expect(f.game.close).toHaveBeenCalledWith("spawner");
-    expect(f.emit).toHaveBeenCalledWith({ type: "behavior_log", message: "Spawner bei 1,2,3 ist kein Skeleton-Spawner (enthält beef); suche einen anderen" });
+    expect(f.emit).toHaveBeenCalledWith({ type: "behavior_log", message: "Spawner bei 1,2,3 ist ein Cow-Spawner, kein Skeleton-Spawner (enthält beef); suche einen anderen" });
     // The next spawner is searched with the wrong one skipped, and gets cleaned.
     expect(f.game.openSpawner).toHaveBeenLastCalledWith(false, new Set(["1,2,3"]));
     f.inventory(spawnerMenu([slot(0, "minecraft:bone"), slot(1, "minecraft:arrow")], [], "spawner-2")); f.advance(400); await f.engine.tick();
@@ -331,6 +331,14 @@ describe("Minecraft automation", () => {
     f.advance(29_000); await f.engine.tick(); expect(f.game.openSpawner).toHaveBeenCalledTimes(calls);
     f.advance(1_500); await f.engine.tick(); expect(f.game.openSpawner).toHaveBeenCalledTimes(calls + 1);
     expect(f.game.openSpawner).toHaveBeenLastCalledWith(false, new Set(["1,2,3"]));
+  });
+
+  it("keeps the right spawner when it also holds extra drops of the same mob (e.g. a bow or leather)", async () => {
+    const f = fixture(skeleton);
+    await f.engine.spawned(); f.advance(2000); f.engine.enqueue("clean_spawner"); await f.engine.tick();
+    f.inventory(spawnerMenu([slot(0, "minecraft:bow", 1), slot(1, "minecraft:bone")])); f.advance(400); await f.engine.tick();
+    expect(f.game.click).toHaveBeenLastCalledWith("spawner", 1, "left");
+    expect(f.emit).not.toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("suche einen anderen") }));
   });
 
   it("never judges a spawner GUI without its button row (decoration is not loot)", async () => {

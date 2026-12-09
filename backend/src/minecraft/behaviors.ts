@@ -1,7 +1,7 @@
 import { isBlockedAfkCommand, AFK_BLOCK_MESSAGE } from "../minecraft/slashCommands.js";
 import { matchText, readMultiplier, tooltipText } from "../minecraft/sellMultipliers.js";
 import { parseSellEarning } from "../minecraft/sellEarnings.js";
-import { getSpawnerType } from "../minecraft/spawners.js";
+import { getSpawnerType, SPAWNER_TYPES } from "../minecraft/spawners.js";
 
 export type BehaviorConfig = { crouch_enabled?: boolean; auto_button?: "off" | "left" | "right"; autosell_enabled?: boolean;
   autosell_interval_seconds?: number; autosell_command?: string; spawner_type?: string; spawner_drop_items?: string[]; spawner_sell_items?: string[];
@@ -462,16 +462,23 @@ export class AutomationBehaviors {
     return new Set(this.wrongSpawners.keys());
   }
 
-  /** The first item on the spawner's page that the configured spawner type
-   * never produces, or null. Only judged when the button row was found, so
-   * GUI decoration can never be mistaken for loot. */
-  private foreignSpawnerItem(inventory: GameInventory): string | null {
+  /** Proof that this is another spawner type: an item on the page that only
+   * another catalog type produces (raw beef → Cow while Skeleton is set).
+   * Extra drops of the right mob (leather at a cow spawner, a rare bow) or
+   * unknown items are never proof. Only judged when the button row was found,
+   * so GUI decoration can never be mistaken for loot. */
+  private foreignSpawnerItem(inventory: GameInventory): { item: string; type: string } | null {
     const type = getSpawnerType(this.cfg.spawner_type ?? "");
     if (!type) return null;
     const { storage, buttonsFound } = this.spawnerStorage(inventory);
     if (!buttonsFound) return null;
     const own = new Set(type.items.map(item => item.id));
-    return storage.find(slot => !own.has(slot.itemId))?.itemId ?? null;
+    for (const slot of storage) {
+      if (own.has(slot.itemId)) continue;
+      const other = SPAWNER_TYPES.find(candidate => candidate.id !== type.id && candidate.items.some(item => item.id === slot.itemId));
+      if (other) return { item: slot.itemId, type: other.label };
+    }
+    return null;
   }
 
   /** Loot slots of the spawner page: every row above its button row. */
@@ -583,7 +590,7 @@ export class AutomationBehaviors {
       await this.game.close(inventory.menuId);
       this.spawner = null;
       const label = getSpawnerType(this.cfg.spawner_type ?? "")?.label ?? this.cfg.spawner_type;
-      this.emit({ type: "behavior_log", message: `Spawner bei ${job.position} ist kein ${label}-Spawner (enthält ${foreign.replace(/^minecraft:/, "")}); suche einen anderen` });
+      this.emit({ type: "behavior_log", message: `Spawner bei ${job.position} ist ein ${foreign.type}-Spawner, kein ${label}-Spawner (enthält ${foreign.item.replace(/^minecraft:/, "")}); suche einen anderen` });
       await this.startSpawner(job.mode, undefined, false);
       return;
     }
