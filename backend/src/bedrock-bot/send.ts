@@ -1,6 +1,7 @@
 // Outbound Bedrock actions. Packet failures remain retryable and are logged.
 
 import { emit, type OutEvent } from "./protocol.js";
+import { ChatBudget } from "../minecraft/chatBudget.js";
 
 type AnyClient = {
   queue(name: string, params: object): void;
@@ -33,6 +34,8 @@ export class BotSender {
   private handledTeleport = false;
   private lastWarningAt = new Map<string, number>();
   authoritativeInventory = true;
+  /** Every chat message and command counts against the server's spam limit. */
+  readonly chatBudget = new ChatBudget();
   mouseInput?: () => InputFrame;
   private queuedBlockActions: object[] = [];
 
@@ -91,8 +94,7 @@ export class BotSender {
     const primaryVersion: string | number = newSchema ? "66" : 66;
     const fallbackVersion: string | number = newSchema ? 66 : "66";
 
-    if (this.tryCommand(command, origin, primaryVersion)) return;
-    if (this.tryCommand(command, origin, fallbackVersion)) return;
+    if (this.tryCommand(command, origin, primaryVersion) || this.tryCommand(command, origin, fallbackVersion)) { this.chatBudget.record(); return; }
     // Last resort: some servers execute commands typed as plain chat text.
     this.chatText(command);
   }
@@ -118,6 +120,7 @@ export class BotSender {
         message,
         filtered_message: "",
       });
+      this.chatBudget.record();
     } catch (err) {
       warn(`Failed to send chat: ${err instanceof Error ? err.message : String(err)}`);
     }

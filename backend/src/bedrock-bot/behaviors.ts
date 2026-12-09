@@ -256,7 +256,9 @@ export class BehaviorState {
       this.inventory.tick(now);
       if (this.inventory.busy || this.inventory.blocked) return;
       const interval = Math.max(0.25, this.cfg.autosell_interval_seconds ?? 60) * 1000;
-      if (now >= this.nextAutosellAt) {
+      // A short interval never outruns the server's chat spam limit ("disconnect.spam").
+      if (now >= this.nextAutosellAt && !this.sender.chatBudget.allows()) this.nextAutosellAt = now + this.sender.chatBudget.waitMs();
+      else if (now >= this.nextAutosellAt) {
         this.nextAutosellAt = now + interval;
         const command = "/sell";
         this.inventory.request(now);

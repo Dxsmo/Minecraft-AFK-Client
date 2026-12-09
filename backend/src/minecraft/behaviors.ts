@@ -2,6 +2,7 @@ import { isBlockedAfkCommand, AFK_BLOCK_MESSAGE } from "../minecraft/slashComman
 import { matchText, readMultiplier, tooltipText } from "../minecraft/sellMultipliers.js";
 import { parseSellEarning } from "../minecraft/sellEarnings.js";
 import { getSpawnerType, SPAWNER_INTERVAL_MAX_MINUTES, SPAWNER_TYPES } from "../minecraft/spawners.js";
+import { ChatBudget } from "../minecraft/chatBudget.js";
 
 export type BehaviorConfig = { crouch_enabled?: boolean; auto_button?: "off" | "left" | "right"; autosell_enabled?: boolean;
   autosell_interval_seconds?: number; autosell_command?: string; spawner_type?: string; spawner_drop_items?: string[]; spawner_sell_items?: string[];
@@ -51,6 +52,8 @@ export class AutomationBehaviors {
   private online = false;
   private readyAt = 0;
   private nextSell = 0;
+  /** Keeps automatic /sell under the server's chat spam kick ("disconnect.spam"). */
+  private readonly chatBudget: ChatBudget;
   private pauseStart = 0;
   private pauseEnd = 0;
   private manualUntil = 0;
@@ -76,6 +79,7 @@ export class AutomationBehaviors {
 
   constructor(config: BehaviorConfig, private game: GameGateway, private emit: BotOutput, private clock = Date.now) {
     this.cfg = { ...config };
+    this.chatBudget = new ChatBudget(clock);
   }
 
   async configure(config: BehaviorConfig): Promise<void> {
@@ -238,6 +242,7 @@ export class AutomationBehaviors {
     if (automatic && text !== "/sell") throw new Error("Automatic commands are limited to /sell");
     if (isBlockedAfkCommand(text)) { this.emit({ type: "warning", message: AFK_BLOCK_MESSAGE }); throw new Error("/afk ist gesperrt"); }
     await this.game.chat(text);
+    this.chatBudget.record();
     if (!automatic) this.commandCredits--;
   }
 
@@ -295,6 +300,8 @@ export class AutomationBehaviors {
     }
     if (!this.sell) {
       if (now < this.nextSell) return;
+      // A short interval never outruns the server's chat spam limit.
+      if (!this.chatBudget.allows()) { this.nextSell = now + this.chatBudget.waitMs(); return; }
       const sale: Sell = { requested: now, opened: null, menu: null, targets: null, pending: null };
       this.sell = sale;
       try { await this.dispatch("/sell", true); }

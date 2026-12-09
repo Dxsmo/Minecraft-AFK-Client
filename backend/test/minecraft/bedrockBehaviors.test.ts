@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BehaviorState } from "../../src/bedrock-bot/behaviors.js";
 import type { Config } from "../../src/bedrock-bot/protocol.js";
 import type { BotSender } from "../../src/bedrock-bot/send.js";
+import { ChatBudget } from "../../src/minecraft/chatBudget.js";
 
 describe("Bedrock crouch after world transitions", () => {
   beforeEach(() => {
@@ -14,7 +15,7 @@ describe("Bedrock crouch after world transitions", () => {
   });
 
   function setup(crouch = true) {
-    const sender = { setSneak: vi.fn(), tickInput: vi.fn(), clearMouseActions: vi.fn(), packet: vi.fn(() => true), command: vi.fn(), send: vi.fn() };
+    const sender = { setSneak: vi.fn(), tickInput: vi.fn(), clearMouseActions: vi.fn(), packet: vi.fn(() => true), command: vi.fn(), send: vi.fn(), chatBudget: new ChatBudget() };
     const config: Config = {
       host: "localhost", port: 19132, auth_type: "offline", username: "Bot",
       cache_dir: "", crouch_enabled: crouch,
@@ -153,7 +154,7 @@ describe("Bedrock crouch after world transitions", () => {
   });
 
   it("honors a restart pause supplied when a subprocess is recreated", () => {
-    const sender = { setSneak: vi.fn(), tickInput: vi.fn(), clearMouseActions: vi.fn(), packet: vi.fn(() => true), command: vi.fn(), send: vi.fn() };
+    const sender = { setSneak: vi.fn(), tickInput: vi.fn(), clearMouseActions: vi.fn(), packet: vi.fn(() => true), command: vi.fn(), send: vi.fn(), chatBudget: new ChatBudget() };
     const behavior = new BehaviorState({
       host: "localhost", port: 19132, auth_type: "offline", username: "Bot", cache_dir: "",
       autosell_enabled: true, autosell_pause_after_ms: 0, autosell_resume_after_ms: 60_000,

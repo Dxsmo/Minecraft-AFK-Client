@@ -100,7 +100,8 @@ describe("Minecraft automation", () => {
     f.advance(100); await f.engine.tick(); expect(f.game.inventory).toHaveBeenCalledTimes(reads);
   });
 
-  it.each([0.25, 0.5, 1, 2])("keeps a %ss sell interval across repeated cycles without a 1.5s command floor", async interval => {
+  // Sub-second intervals are capped by the server's chat spam limit (see chatBudget.test.ts).
+  it.each([1, 2])("keeps a %ss sell interval across repeated cycles without a 1.5s command floor", async interval => {
     const f = fixture({ autosell_enabled: true, autosell_interval_seconds: interval });
     let cycle = 0;
     vi.mocked(f.game.chat).mockImplementation(async () => { f.sellMenu(`sale-${++cycle}`); });
