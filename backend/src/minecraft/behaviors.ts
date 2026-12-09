@@ -50,9 +50,6 @@ const KEEP_REOPEN_MS = 1500;
 /** A shift click is judged after the server had time to correct a prediction. */
 const KEEP_CHECK_MS = 400;
 const KEEP_RECORD_MS = 2000;
-/** An item that comes back this often is not accepted by the sell menu. */
-const KEEP_BOUNCES = 3;
-const KEEP_REJECT_MS = 10 * 60_000;
 /** A full menu is sold right away, but never faster than this. */
 const KEEP_FULL_CLICK_MS = 250;
 type KeepShift = { itemId: string; count: number; at: number };
@@ -97,9 +94,6 @@ export class AutomationBehaviors {
   private keep: Keep | null = null;
   private nextKeepOpen = 0;
   private keepAnnounced = false;
-  /** Item ids the sell menu sent back: bounce count, and skip-until once rejected. */
-  private keepBounces = new Map<string, number>();
-  private keepRejected = new Map<string, number>();
   private keepLogs = new Map<string, number>();
   /** False when the gateway records chat into a budget it shares with us. */
   private readonly ownBudget: boolean;
@@ -119,7 +113,7 @@ export class AutomationBehaviors {
     await this.game.held(this.cfg);
     if (!config.autosell_enabled || modeChanged) await this.cancelSell();
     if (!this.keepMode) await this.cancelKeep();
-    if (modeChanged) { this.keepAnnounced = false; this.keepBounces.clear(); this.keepRejected.clear(); }
+    if (modeChanged) this.keepAnnounced = false;
     if (changed) {
       this.nextSell = this.nextKeepOpen = this.clock();
       if (this.keep) this.keep.nextClick = Math.min(this.keep.nextClick, this.clock() + this.keepIntervalMs);
@@ -677,8 +671,8 @@ export class AutomationBehaviors {
 
   /** /sell once, keep its menu open, shift every item in as soon as it
    * arrives and click the sell button (row 4, slot 9) every interval, or right
-   * away when the menu is full. A closed menu is reopened. Items the menu sends
-   * back are skipped for a while instead of being clicked endlessly. */
+   * away when the menu is full. A closed menu is reopened. Every item is
+   * shifted, also one the menu sent back before. */
   private async tickKeep(now: number): Promise<void> {
     const generation = this.generation;
     let inventory: GameInventory;
@@ -752,24 +746,14 @@ export class AutomationBehaviors {
     }
     const layout = keep.layout;
     const inMenu = (itemId: string) => top.some(slot => slot.itemId === itemId && !layout.has(slot.slot));
-    // Judge earlier shift clicks once the server could have sent an item back.
+    // A slot is shifted again once the server answered the previous click
+    // (accepted, or the item came back) instead of every tick in between.
     for (const [slot, shift] of keep.shifts) {
       const age = now - shift.at;
       if (age < KEEP_CHECK_MS) continue;
-      if (inMenu(shift.itemId)) { this.keepBounces.delete(shift.itemId); keep.shifts.delete(slot); continue; }
       const back = inventory.slots.find(item => item.slot === slot);
-      if (back && back.itemId === shift.itemId && back.count >= shift.count) {
-        keep.shifts.delete(slot);
-        const bounces = (this.keepBounces.get(shift.itemId) ?? 0) + 1;
-        if (bounces < KEEP_BOUNCES) { this.keepBounces.set(shift.itemId, bounces); continue; }
-        this.keepBounces.delete(shift.itemId);
-        this.keepRejected.set(shift.itemId, now + KEEP_REJECT_MS);
-        this.keepLog(`AutoSell (neu): ${plain(back.displayName) || shift.itemId} wird vom Verkaufsmenü nicht angenommen; wird 10 Minuten übersprungen`, "behavior_log", KEEP_REJECT_MS);
-        continue;
-      }
-      if (age >= KEEP_RECORD_MS) keep.shifts.delete(slot);
+      if (inMenu(shift.itemId) || (back && back.itemId === shift.itemId && back.count >= shift.count) || age >= KEEP_RECORD_MS) keep.shifts.delete(slot);
     }
-    for (const [itemId, until] of this.keepRejected) if (until <= now) this.keepRejected.delete(itemId);
     const free = inventory.containerSlots.filter(slot => !layout.has(slot) && !top.some(item => item.slot === slot)).length;
     const button = top.find(slot => slot.slot === buttonSlot);
     const content = top.some(slot => !layout.has(slot.slot));
@@ -783,8 +767,7 @@ export class AutomationBehaviors {
       return;
     }
     if (!free) return;
-    const items = inventory.slots.filter(slot => player.has(slot.slot) && slot.count > 0 && !keep!.shifts.has(slot.slot)
-      && !this.keepRejected.has(slot.itemId)).slice(0, free);
+    const items = inventory.slots.filter(slot => player.has(slot.slot) && slot.count > 0 && !keep!.shifts.has(slot.slot)).slice(0, free);
     if (!items.length) return;
     for (const item of items) keep.shifts.set(item.slot, { itemId: item.itemId, count: item.count, at: now });
     // All stacks in one go; the server owns what is accepted.

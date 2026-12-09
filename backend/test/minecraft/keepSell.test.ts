@@ -101,7 +101,7 @@ describe("AutoSell, new mode (menu stays open)", () => {
     expect(s.player().size).toBe(0);
   });
 
-  it("remembers items the menu does not accept and keeps selling everything else", async () => {
+  it("keeps shifting an item the menu sends back, once per server answer, and sells everything else", async () => {
     const s = server(NEW);
     s.unsellable.add("minecraft:diamond_pickaxe");
     await s.engine.spawned();
@@ -109,16 +109,11 @@ describe("AutoSell, new mode (menu stays open)", () => {
     await s.tick(2000); await s.tick();
     for (let i = 0; i < 80; i++) await s.tick();
     const pickaxeClicks = () => vi.mocked(s.game.click).mock.calls.filter(([, slot, action]) => slot === 36 && action === "transfer").length;
-    expect(pickaxeClicks()).toBe(3);
-    expect(s.emit).toHaveBeenCalledWith({ type: "behavior_log", message: "AutoSell (neu): diamond_pickaxe wird vom Verkaufsmenü nicht angenommen; wird 10 Minuten übersprungen" });
-    s.give(2, "minecraft:arrow");
-    for (let i = 0; i < 200; i++) await s.tick();
-    expect(pickaxeClicks()).toBe(3);
-    expect(s.player().has(2)).toBe(false);
-    // Tried again after ten minutes.
-    await s.tick(10 * 60_000);
-    await s.tick();
-    expect(pickaxeClicks()).toBe(4);
+    // Every 400 ms (once the server answered), never every tick, never skipped.
+    expect(pickaxeClicks()).toBeGreaterThanOrEqual(9);
+    expect(pickaxeClicks()).toBeLessThanOrEqual(11);
+    expect(s.player().has(1)).toBe(false);
+    expect(s.emit).not.toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("übersprungen") }));
   });
 
   it("reopens /sell after the server or a teleport closed the menu", async () => {
