@@ -8,6 +8,7 @@ import { parseOrReject } from "../utils/validate.js";
 import { recordAuditLog } from "../logging/auditLog.js";
 import { logger } from "../logging/logger.js";
 import { registerFailedLogin, clearFailedLogins } from "../security/ipBans.js";
+import { recordLogin } from "../security/loginEvents.js";
 import { randomBytes } from "node:crypto";
 import { findUsernameMatches } from "../users/username.js";
 
@@ -45,12 +46,14 @@ export default async function authRoutes(app: FastifyInstance) {
       const valid = await verifyPassword(user?.passwordHash ?? await dummyPasswordHash, body.password);
       if (!user || user.status === "DISABLED" || !valid) {
         logger.warn({ username: body.username }, "Login failed");
+        await recordLogin({ user, ip: req.ip, userAgent: req.headers["user-agent"], success: false });
         await registerFailedLogin(req.ip);
         reply.code(401).send({ error: "Invalid username or password" });
         return;
       }
 
       clearFailedLogins(req.ip);
+      await recordLogin({ user, ip: req.ip, userAgent: req.headers["user-agent"], success: true });
 
       const { sessionId, csrfToken } = await createSession(user.id, {
         userAgent: req.headers["user-agent"],

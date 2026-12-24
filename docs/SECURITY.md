@@ -74,6 +74,15 @@ forged forwarding headers. Consult the
 [Caddy proxy documentation](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#headers).
 The deployed Pi/Cloudflare configuration must be checked separately.
 
+Every login attempt is stored with its IP address and browser (`LoginEvent`)
+and shown to admins in the Admin Panel; entries are deleted after 90 days.
+A typed name that matches no user is not stored. A ban covers one IPv4 address
+or a whole IPv6 `/64`, ends sessions started from there and closes open live
+connections. The admin's own and local/private addresses cannot be banned.
+
+The backend container mounts the host's `/sys` read-only (`/host/sys`) for the
+admin page "Raspberry Pi"; it is only read for network counters.
+
 Assigned Minecraft-account operators can choose server hosts/ports, permitting
 outbound TCP connections from the backend, including to internal addresses.
 Only grant operator access to trusted users or restrict egress separately.

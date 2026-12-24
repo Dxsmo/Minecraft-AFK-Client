@@ -304,9 +304,9 @@ Health, hunger and reconnect-attempt counters are no longer collected or sent
 as website status telemetry by either bot edition or the supervisor.
 
 Below 1024px the website uses full-width content and a bottom navigation for
-Accounts, Admin Panel (admins) and Settings. Account status, lifecycle controls,
+Accounts, Admin Panel and Raspberry Pi (admins) and Settings. Account status, lifecycle controls,
 console commands and core settings remain available. Sale graphs, account images,
-creator avatars, sorting, spawner/access tuning and IP-ban administration are
+creator avatars, sorting and spawner/access tuning are
 omitted from this compact view; graphs/images/avatars are not loaded there.
 Dense tables become vertical cards, log messages wrap, account dialogs scroll
 inside the viewport, and the console reserves space for the bottom navigation.

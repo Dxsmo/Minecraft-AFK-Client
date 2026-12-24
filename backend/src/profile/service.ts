@@ -1,6 +1,7 @@
 import { prisma } from "../database/prisma.js";
 import type { Prisma } from "@prisma/client";
 import type { SessionContext } from "../auth/session.js";
+import { dashboardAccounts } from "../accounts/visibility.js";
 import { preferencesSchema, type DashboardPreferences, type PreferencesPatch } from "./schemas.js";
 
 function decode(raw: string | null): DashboardPreferences {
@@ -24,7 +25,7 @@ export async function getAccountOrder(userId: string): Promise<string[]> {
 
 async function scope(db: Prisma.TransactionClient, session: SessionContext) {
   const accounts = await db.minecraftAccount.findMany({
-    where: session.user.role === "ADMIN" ? {} : { assignments: { some: { userId: session.user.id } } }, select: { id: true },
+    where: dashboardAccounts(session), select: { id: true },
   });
   const uploaders = session.user.role === "ADMIN" ? await db.user.findMany({ select: { id: true } }) : [];
   return { accounts: new Set(accounts.map(account => account.id)),

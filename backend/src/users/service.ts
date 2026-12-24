@@ -16,7 +16,8 @@ const publicUserSelect = {
 } as const;
 
 export async function listUsers() {
-  return prisma.user.findMany({ select: publicUserSelect, orderBy: { createdAt: "asc" } });
+  // Active users first, disabled ones at the bottom ("ACTIVE" < "DISABLED").
+  return prisma.user.findMany({ select: publicUserSelect, orderBy: [{ status: "asc" }, { createdAt: "asc" }] });
 }
 
 export async function getUserById(id: string) {

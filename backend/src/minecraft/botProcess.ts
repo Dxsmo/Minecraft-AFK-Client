@@ -25,6 +25,9 @@ class BotProcessController extends EventEmitter {
   private buffer = "";
   private queued: string[] = [];
 
+  /** Operating system process of this account, while it runs. */
+  get pid(): number | undefined { return this.finished ? undefined : this.child?.pid; }
+
   constructor(private edition: "JAVA" | "BEDROCK") {
     super();
     this.stdin = new Writable({ write: (chunk, _encoding, callback) => {

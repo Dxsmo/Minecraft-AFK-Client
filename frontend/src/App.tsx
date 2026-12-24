@@ -10,6 +10,7 @@ const AccountDetailPage = lazy(() => import("./pages/AccountDetailPage").then((m
 const UsersPage = lazy(() => import("./pages/UsersPage").then((module) => ({ default: module.UsersPage })));
 const LogsPage = lazy(() => import("./pages/LogsPage").then((module) => ({ default: module.LogsPage })));
 const SettingsPage = lazy(() => import("./pages/SettingsPage").then((module) => ({ default: module.SettingsPage })));
+const SystemPage = lazy(() => import("./pages/SystemPage").then((module) => ({ default: module.SystemPage })));
 const NotesPage = lazy(() => import("./pages/NotesPage").then((module) => ({ default: module.NotesPage })));
 
 export default function App() {
@@ -30,6 +31,7 @@ export default function App() {
 
                 <Route element={<RequireAdmin />}>
                   <Route path="/users" element={<UsersPage />} />
+                  <Route path="/system" element={<SystemPage />} />
                   <Route path="/logs" element={<LogsPage />} />
                 </Route>
               </Route>

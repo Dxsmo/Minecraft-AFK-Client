@@ -78,9 +78,10 @@ export function DashboardPage() {
       // assignments are deliberately unrelated to uploader categories.
       const [loaded, users] = await Promise.all([
         api.get<DashboardAccount[]>("/minecraft/accounts?view=dashboard"),
-        isAdmin ? api.get<Uploader[]>("/users") : Promise.resolve([]),
+        isAdmin ? api.get<ManagedUser[]>("/users") : Promise.resolve([]),
       ]);
-      setUploaders(users.map(({ id, username, minecraftUsername }) => ({ id, username, minecraftUsername: minecraftUsername ?? null })));
+      // Disabled users and their accounts are hidden (the server leaves those accounts out).
+      setUploaders(users.filter(entry => entry.status === "ACTIVE").map(({ id, username, minecraftUsername }) => ({ id, username, minecraftUsername: minecraftUsername ?? null })));
       setError(null);
       setAccounts(loaded.map((account) => {
         const liveSale = lastSales.current[account.id];

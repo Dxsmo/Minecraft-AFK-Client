@@ -5,7 +5,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useWebsiteUpdates } from "../lib/useWebsiteUpdates";
 import { WebsiteUpdatesDialog, WebsiteVersion } from "./WebsiteUpdates";
 
-type IconName = "notes" | "dashboard" | "users" | "logs" | "settings";
+type IconName = "notes" | "dashboard" | "users" | "system" | "logs" | "settings";
 
 function Icon({ name }: { name: IconName }) {
   const common = {
@@ -39,6 +39,13 @@ function Icon({ name }: { name: IconName }) {
           <path d="M18 20a5.5 5.5 0 0 0-2.5-4.6" />
         </svg>
       );
+    case "system":
+      return (
+        <svg {...common}>
+          <rect x="6" y="6" width="12" height="12" rx="2" />
+          <path d="M10 10h4v4h-4zM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" />
+        </svg>
+      );
     case "logs":
       return (
         <svg {...common}>
@@ -62,6 +69,7 @@ const navItems: { to: string; label: string; icon: IconName; adminOnly: boolean 
   { to: "/dashboard", label: "Dashboard", icon: "dashboard", adminOnly: false },
   { to: "/notes", label: "Notizen", icon: "notes", adminOnly: false },
   { to: "/users", label: "Admin Panel", icon: "users", adminOnly: true },
+  { to: "/system", label: "Raspberry Pi", icon: "system", adminOnly: true },
   { to: "/logs", label: "Audit Logs", icon: "logs", adminOnly: true },
   { to: "/settings", label: "Settings", icon: "settings", adminOnly: false },
 ];
@@ -164,7 +172,7 @@ export function Layout() {
         </main>
       </div>
       <nav className="mobile-nav" aria-label="Mobile Navigation">
-        {navItems.filter(item => ["/dashboard", "/users", "/settings"].includes(item.to)
+        {navItems.filter(item => ["/dashboard", "/users", "/system", "/settings"].includes(item.to)
           && (!item.adminOnly || user?.role === "ADMIN")).map(item => (
           <NavLink key={item.to} to={item.to} className={({ isActive }) => isActive ? "nav-active" : "nav-idle"}>
             <Icon name={item.icon} />

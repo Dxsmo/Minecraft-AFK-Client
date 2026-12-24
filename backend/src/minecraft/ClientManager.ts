@@ -188,6 +188,10 @@ export class ClientManager {
     return Array.from(this.clients.values()).map((c) => c.getStatus());
   }
 
+  getBotProcesses() {
+    return Array.from(this.clients.values()).flatMap(client => client.getProcess() ?? []);
+  }
+
   start(accountId: string): boolean {
     const client = this.clients.get(accountId);
     if (!client) return false;

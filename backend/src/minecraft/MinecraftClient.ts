@@ -140,6 +140,12 @@ export class MinecraftClient extends EventEmitter {
     }
   }
 
+  /** The running bot process, for the system monitor. */
+  getProcess(): { id: string; name: string; edition: string; pid: number } | null {
+    const pid = this.subprocess?.pid;
+    return pid ? { id: this.config.id, name: this.config.name, edition: this.config.edition, pid } : null;
+  }
+
   getStatus(): ClientStatusSnapshot {
     return {
       id: this.config.id,

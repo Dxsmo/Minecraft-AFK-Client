@@ -8,9 +8,11 @@ import { clientManager } from "./minecraft/ClientManager.js";
 import { disconnectDatabase } from "./database/prisma.js";
 import { pruneOldEarnings, purgeStoredPasswords } from "./accounts/service.js";
 import { loadBannedIps } from "./security/ipBans.js";
+import { importSessionLogins, pruneLoginEvents } from "./security/loginEvents.js";
 import { flushConsoleLogs } from "./logging/consoleLogService.js";
 import { flushSellEarnings } from "./minecraft/earningPersistence.js";
 import { initializeDatabase } from "./database/prisma.js";
+import { systemMonitor } from "./system/instance.js";
 
 const SESSION_PRUNE_INTERVAL_MS = 60 * 60 * 1000; // hourly
 
@@ -22,17 +24,21 @@ async function main() {
   // preserved; only the stored password is removed (device-code sign-in only).
   const purged = await purgeStoredPasswords();
   if (purged > 0) logger.info({ purged }, "Cleared stored Minecraft passwords from existing accounts");
+  await importSessionLogins().catch((err) => logger.error({ err }, "Failed to import earlier logins"));
   // Every backend restart requires everyone to log in again (explicit
   // product requirement), rather than resuming previously-valid sessions.
   await clearAllSessions();
   await pruneOldEarnings();
+  await pruneLoginEvents();
   await loadBannedIps();
   await clientManager.loadAll();
 
   const app = await buildApp();
+  systemMonitor.start();
 
   const pruneInterval = setInterval(() => {
     pruneOldEarnings().catch((err) => logger.error({ err }, "Failed to prune old earnings"));
+    pruneLoginEvents().catch((err) => logger.error({ err }, "Failed to prune login events"));
     pruneExpiredSessions().catch((err) => logger.error({ err }, "Failed to prune sessions"));
   }, SESSION_PRUNE_INTERVAL_MS);
 
@@ -45,6 +51,7 @@ async function main() {
     shuttingDown = true;
     logger.info({ signal }, "Shutting down gracefully...");
     clearInterval(pruneInterval);
+    systemMonitor.stop();
     await clientManager.shutdownAll();
     await app.close();
     await Promise.all([flushConsoleLogs(), flushSellEarnings()]);

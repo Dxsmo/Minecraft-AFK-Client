@@ -1,11 +1,13 @@
 import { prisma } from "../database/prisma.js";
 import { logger } from "../logging/logger.js";
+import { ipNetwork } from "./ipAddress.js";
 
 /**
  * In-memory cache of banned IPs plus an auto-ban tracker for repeated failed
  * logins. The cache is loaded once at startup and kept in sync on every
  * ban/unban, so the global request guard (see app.ts) does a synchronous
  * Set lookup on the hot path instead of a DB round-trip per request.
+ * Entries are networks (see ipNetwork): one IPv4 address or one IPv6 /64.
  */
 const bannedIps = new Set<string>();
 
@@ -17,12 +19,12 @@ const failedLogins = new Map<string, number[]>();
 export async function loadBannedIps(): Promise<void> {
   const rows = await prisma.bannedIp.findMany({ select: { ip: true } });
   bannedIps.clear();
-  for (const r of rows) bannedIps.add(r.ip);
+  for (const r of rows) bannedIps.add(ipNetwork(r.ip));
   logger.info({ count: bannedIps.size }, "Loaded banned IPs");
 }
 
 export function isIpBanned(ip: string | undefined | null): boolean {
-  return !!ip && bannedIps.has(ip);
+  return !!ip && bannedIps.size > 0 && bannedIps.has(ipNetwork(ip));
 }
 
 export async function listBannedIps() {
@@ -33,9 +35,10 @@ export async function listBannedIps() {
 }
 
 export async function banIp(
-  ip: string,
+  address: string,
   opts: { reason?: string; auto?: boolean; createdById?: string } = {},
 ): Promise<void> {
+  const ip = ipNetwork(address);
   await prisma.bannedIp.upsert({
     where: { ip },
     create: { ip, reason: opts.reason ?? null, auto: opts.auto ?? false, createdById: opts.createdById ?? null },
@@ -45,9 +48,12 @@ export async function banIp(
 }
 
 export async function unbanIp(ip: string): Promise<void> {
-  await prisma.bannedIp.delete({ where: { ip } }).catch(() => undefined);
-  bannedIps.delete(ip);
-  failedLogins.delete(ip);
+  // Rows from before networks were stored may hold a full IPv6 address.
+  const network = ipNetwork(ip);
+  const rows = await prisma.bannedIp.findMany({ select: { ip: true } });
+  await prisma.bannedIp.deleteMany({ where: { ip: { in: rows.map(row => row.ip).filter(row => ipNetwork(row) === network) } } });
+  bannedIps.delete(network);
+  failedLogins.delete(network);
 }
 
 /**
@@ -56,8 +62,9 @@ export async function unbanIp(ip: string): Promise<void> {
  * rate limiting throttles bursts, this permanently blocks persistent abusers.
  * Returns true if this call triggered an auto-ban.
  */
-export async function registerFailedLogin(ip: string | undefined | null): Promise<boolean> {
-  if (!ip) return false;
+export async function registerFailedLogin(address: string | undefined | null): Promise<boolean> {
+  if (!address) return false;
+  const ip = ipNetwork(address);
   const now = Date.now();
   const hits = (failedLogins.get(ip) ?? []).filter((t) => now - t < AUTO_BAN_WINDOW_MS);
   hits.push(now);
@@ -73,5 +80,5 @@ export async function registerFailedLogin(ip: string | undefined | null): Promis
 
 /** Clears the failed-login counter for an IP after a successful login. */
 export function clearFailedLogins(ip: string | undefined | null): void {
-  if (ip) failedLogins.delete(ip);
+  if (ip) failedLogins.delete(ipNetwork(ip));
 }

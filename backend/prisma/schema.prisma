@@ -70,6 +70,7 @@ model User {
   createdIpBans         BannedIp[]             @relation("CreatedIpBans")
   notes                 Note[]                @relation("OwnedNotes")
   noteGrants            NoteGrant[]
+  loginEvents           LoginEvent[]
 }
 
 model Note {
@@ -291,4 +292,25 @@ model BannedIp {
   createdBy   User?   @relation("CreatedIpBans", fields: [createdById], references: [id], onDelete: SetNull)
 
   @@index([createdAt])
+}
+
+// One row per website login attempt. `username` keeps the name after the user
+// was deleted; it stays empty when the typed name matched no user. `network` is
+// what an IP ban applies to (IPv4 address or IPv6 /64).
+model LoginEvent {
+  id         String   @id @default(cuid())
+  userId     String?
+  username   String?
+  ip         String
+  network    String
+  userAgent  String?
+  success    Boolean
+  // First successful login of this user from this network.
+  newNetwork Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([userId, createdAt])
 }

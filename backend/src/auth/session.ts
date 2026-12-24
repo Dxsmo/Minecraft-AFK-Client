@@ -2,6 +2,7 @@ import { nanoid } from "nanoid";
 import { prisma } from "../database/prisma.js";
 import { config } from "../config/config.js";
 import type { Role, User } from "@prisma/client";
+import { ipNetwork } from "../security/ipAddress.js";
 
 export interface SessionContext {
   sessionId: string;
@@ -82,6 +83,15 @@ export async function destroySession(sessionId: string): Promise<void> {
 export async function destroyAllUserSessions(userId: string): Promise<void> {
   await prisma.session.deleteMany({ where: { userId } });
   notifyRevocation({ userId });
+}
+
+/** Ends every session that was started from a banned network, except the acting admin's own. */
+export async function destroySessionsFromNetwork(network: string, keepSessionId?: string): Promise<number> {
+  const sessions = await prisma.session.findMany({ where: { ipAddress: { not: null } }, select: { id: true, ipAddress: true } });
+  const ended = sessions.filter(session => session.id !== keepSessionId && ipNetwork(session.ipAddress!) === network);
+  await prisma.session.deleteMany({ where: { id: { in: ended.map(session => session.id) } } });
+  for (const session of ended) notifyRevocation({ sessionId: session.id });
+  return ended.length;
 }
 
 /**

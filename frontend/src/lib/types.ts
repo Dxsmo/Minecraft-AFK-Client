@@ -132,10 +132,46 @@ export interface EarningsHistory {
   points: { at: string; amount: number }[];
 }
 
-export interface SystemStatus {
+export interface SystemProcess {
+  /** null for the website's own process. */
+  id: string | null;
+  name: string;
+  owner: string | null;
+  edition: Edition | null;
+  /** Share of the whole Pi (all cores together). */
+  cpuPercent: number | null;
+  memoryBytes: number;
+}
+
+export interface SystemSnapshot {
+  at: number;
+  model: string | null;
   uptimeSeconds: number;
-  systemUptimeSeconds: number;
-  cpu: { loadAvg1m: number; cores: number };
-  memory: { totalBytes: number; freeBytes: number; usedBytes: number };
-  clients: { total: number; online: number; offline: number; error: number };
+  cpu: { percent: number | null; cores: (number | null)[]; loadAverage: number[]; frequencyMhz: number | null };
+  memory: { totalBytes: number; usedBytes: number; swapTotalBytes: number; swapUsedBytes: number } | null;
+  temperatureCelsius: number | null;
+  fanRpm: number | null;
+  undervoltage: boolean | null;
+  storage: { totalBytes: number; usedBytes: number } | null;
+  disk: { readBytesPerSecond: number; writeBytesPerSecond: number } | null;
+  network: { receiveBytesPerSecond: number; sendBytesPerSecond: number } | null;
+  processes: SystemProcess[];
+}
+
+export interface SystemHistoryPoint { at: number; cpu: number | null; memory: number | null; temperature: number | null }
+
+export interface LoginEntry {
+  id: string;
+  /** null when the typed name matched no user. */
+  username: string | null;
+  user: { id: string; username: string; status: UserStatus } | null;
+  ip: string;
+  network: string;
+  userAgent: string | null;
+  success: boolean;
+  newNetwork: boolean;
+  banned: boolean;
+  own: boolean;
+  local: boolean;
+  createdAt: string;
 }

@@ -3,6 +3,7 @@ import type { CreateAccountInput, UpdateAccountInput } from "./schemas.js";
 import type { SessionContext } from "../auth/session.js";
 import { parseSpawnerActions } from "../minecraft/spawners.js";
 import { parseNameList } from "../minecraft/quickActions.js";
+import { dashboardAccounts } from "./visibility.js";
 import { applyAccountOrder, getAccountOrder, updatePreferences } from "../profile/service.js";
 
 /** Decode the remaining JSON settings for API clients. */
@@ -68,7 +69,7 @@ export async function listAccountsForSession(session: SessionContext) {
 /** Dashboard cards need neither assignment lists nor all behavior settings. */
 export async function listDashboardAccountsForSession(session: SessionContext) {
   const accounts = await prisma.minecraftAccount.findMany({
-    where: session.user.role === "ADMIN" ? {} : { assignments: { some: { userId: session.user.id } } },
+    where: dashboardAccounts(session),
     orderBy: [{ dashboardOrder: "asc" }, { name: "asc" }],
     select: {
       id: true, name: true, displayName: true, minecraftVersion: true,
@@ -197,13 +198,7 @@ export async function setAssignments(accountId: string, userIds: string[]) {
 
 /** Persist the session user's order, without changing shared account rows. */
 export async function reorderAccountsForSession(session: SessionContext, accountIds: string[]): Promise<boolean> {
-  const visible =
-    session.user.role === "ADMIN"
-      ? await prisma.minecraftAccount.findMany({ select: { id: true } })
-      : await prisma.minecraftAccount.findMany({
-          where: { assignments: { some: { userId: session.user.id } } },
-          select: { id: true },
-        });
+  const visible = await prisma.minecraftAccount.findMany({ where: dashboardAccounts(session), select: { id: true } });
   const visibleIds = visible.map((a) => a.id);
   if (visibleIds.length !== accountIds.length) return false;
   const wanted = new Set(accountIds);

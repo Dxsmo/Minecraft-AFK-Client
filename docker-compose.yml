@@ -16,6 +16,9 @@ services:
       TZ: "${TZ:-Europe/Berlin}"
     volumes:
       - backend_data:/app/data
+      # Read-only: network counters of the Pi itself for the admin page
+      # "Raspberry Pi" (a container only sees its own network otherwise).
+      - /sys:/host/sys:ro
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s

@@ -3,6 +3,7 @@ import type { WebSocket } from "ws";
 import { getSession, onSessionsRevoked, type SessionContext } from "../auth/session.js";
 import { canAccessAccount } from "../accounts/service.js";
 import { logger } from "../logging/logger.js";
+import { isIpBanned } from "../security/ipBans.js";
 
 /** Every queued action rechecks the session and current permissions before sending data. */
 export function authorizeSocket(socket: WebSocket, req: FastifyRequest, access: { accountId?: string; adminOnly?: boolean } = {}) {
@@ -23,6 +24,8 @@ export function authorizeSocket(socket: WebSocket, req: FastifyRequest, access: 
     pending++;
     jobs = jobs.then(async () => {
       if (socket.readyState !== socket.OPEN) return;
+      // Connections opened before a ban end here (checked at least every 15 s).
+      if (isIpBanned(req.ip)) { socket.close(4403, "Blocked"); return; }
       const session = await getSession(sessionId);
       if (!session || (access.adminOnly && session.user.role !== "ADMIN") ||
           (access.accountId && !await canAccessAccount(session, access.accountId))) {
