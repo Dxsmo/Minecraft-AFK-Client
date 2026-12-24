@@ -85,18 +85,6 @@ export class MineflayerGateway implements GameGateway {
     await this.bot.clickWindow(slot, action === "drop" ? 1 : 0, action === "transfer" ? 1 : action === "drop" ? 4 : 0);
   }
 
-  async transferAll(id: string): Promise<void> {
-    const window = this.menu(id);
-    const slots = Array.from({ length: window.inventoryEnd - window.inventoryStart }, (_, i) => window.inventoryStart + i)
-      .filter(slot => (window.slots[slot]?.count ?? 0) > 0);
-    // Dispatch the whole inventory before awaiting acknowledgments. Waiting
-    // per stack adds a scheduler tick and a round trip to every sale. Keep
-    // Mineflayer's normal packet/state handling, including legacy transactions.
-    const results = await Promise.allSettled(slots.map(slot => this.click(id, slot, "transfer")));
-    const failed = results.find(result => result.status === "rejected");
-    if (failed?.status === "rejected") throw failed.reason;
-  }
-
   async close(id: string): Promise<void> { this.bot.closeWindow(this.menu(id)); }
   async chat(text: string): Promise<void> { this.bot.chat(text); }
 

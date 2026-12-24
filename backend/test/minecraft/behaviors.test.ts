@@ -9,53 +9,10 @@ function fixture(config: BehaviorConfig = {}) {
   const game: GameGateway = { held: vi.fn(async () => {}), sneak: vi.fn(async () => {}), chat: vi.fn(async () => {}),
     inventory: vi.fn(async () => structuredClone(inventory)), click: vi.fn(async () => {}), close: vi.fn(async () => {}), openSpawner: vi.fn(async (): Promise<string | null> => "1,2,3") };
   const engine = new AutomationBehaviors(config, game, emit, () => now);
-  return { engine, game, emit, advance: (ms: number) => { now += ms; }, inventory: (next: Partial<GameInventory>) => { inventory = { ...inventory, ...next }; },
-    sellMenu: (id = "sell-1") => { inventory = { menuId: id, title: "§aItems verkaufen", containerSlots: [0, 1], playerSlots: [2, 3], slots: [slot(2)] }; } };
+  return { engine, game, emit, advance: (ms: number) => { now += ms; }, inventory: (next: Partial<GameInventory>) => { inventory = { ...inventory, ...next }; } };
 }
 
 describe("Minecraft automation", () => {
-  it("closes an attempted batch on the one-second deadline even if a virtual menu keeps the same counts", async () => {
-    const f = fixture({ autosell_enabled: true, autosell_interval_seconds: 1 });
-    f.game.transferAll = vi.fn(async () => {});
-    let cycle = 0;
-    vi.mocked(f.game.chat).mockImplementation(async () => { f.sellMenu(`sale-${++cycle}`); });
-    vi.mocked(f.game.close).mockImplementation(async () => { f.inventory({ menuId: "player", containerSlots: [] }); });
-    await f.engine.spawned(); f.advance(2000);
-    await f.engine.tick(); await f.engine.tick();
-    for (let i = 1; i <= 10; i++) {
-      f.advance(999); await f.engine.tick();
-      expect(f.game.chat).toHaveBeenCalledTimes(i);
-      expect(f.game.close).toHaveBeenCalledTimes(i - 1);
-      f.advance(1); await f.engine.tick();
-      expect(f.game.close).toHaveBeenCalledTimes(i);
-      expect(f.game.chat).toHaveBeenCalledTimes(i + 1);
-      await f.engine.tick();
-    }
-    expect(f.game.transferAll).toHaveBeenCalledTimes(11);
-    expect(f.emit).not.toHaveBeenCalled();
-  });
-
-  it("sends all 36 stacks in one native action and keeps the requested interval despite immediate refills", async () => {
-    const f = fixture({ autosell_enabled: true, autosell_interval_seconds: 2 });
-    f.game.transferAll = vi.fn(async () => {});
-    await f.engine.spawned(); f.advance(2000); await f.engine.tick(); f.sellMenu();
-    f.inventory({ playerSlots: Array.from({ length: 36 }, (_, i) => i + 27), slots: Array.from({ length: 36 }, (_, i) => slot(i + 27)) });
-    await f.engine.tick();
-    expect(f.game.transferAll).toHaveBeenCalledExactlyOnceWith("sell-1"); expect(f.game.click).not.toHaveBeenCalled();
-    f.engine.onChat(null, "[HugoSMP] +$121,60 (Basis: $64, Bonus: +$57,60 durch 1.9x)");
-    await f.engine.tick(); expect(f.game.close).toHaveBeenCalledExactlyOnceWith("sell-1");
-    f.inventory({ menuId: "player", containerSlots: [] });
-    f.advance(1999); await f.engine.tick(); expect(f.game.chat).toHaveBeenCalledTimes(1);
-    f.advance(1); await f.engine.tick(); expect(f.game.chat).toHaveBeenCalledTimes(2);
-  });
-  it("keeps the confirmation deadline for a native batch with no inventory change or genuine payout", async () => {
-    const f = fixture({ autosell_enabled: true }); f.game.transferAll = vi.fn(async () => {});
-    await f.engine.spawned(); f.advance(2000); await f.engine.tick(); f.sellMenu(); await f.engine.tick();
-    f.advance(4999); await f.engine.tick(); expect(f.game.close).not.toHaveBeenCalled();
-    f.advance(1); await f.engine.tick();
-    expect(f.emit).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("Item-Transfer wurde nicht bestätigt") }));
-    expect(f.game.transferAll).toHaveBeenCalledTimes(1);
-  });
   it("performs the 3-second teleport checks silently, without releasing held input", async () => {
     const f = fixture({ crouch_enabled: true, auto_button: "right" });
     await f.engine.spawned(); await f.engine.tick();
@@ -90,166 +47,11 @@ describe("Minecraft automation", () => {
     expect(f.game.sneak).not.toHaveBeenCalled(); expect(f.emit).not.toHaveBeenCalled();
   });
 
-  it("transfers only player slots from its own current sale menu and waits for acknowledgment", async () => {
-    const f = fixture({ autosell_enabled: true, autosell_interval_seconds: 60 });
-    await f.engine.spawned(); f.advance(2000); await f.engine.tick(); expect(f.game.chat).toHaveBeenCalledWith("/sell");
-    f.sellMenu(); await f.engine.tick(); expect(f.game.click).toHaveBeenCalledExactlyOnceWith("sell-1", 2, "transfer");
-    f.advance(100); await f.engine.tick(); expect(f.game.click).toHaveBeenCalledTimes(1); expect(f.game.close).not.toHaveBeenCalled();
-    f.inventory({ slots: [] }); f.advance(100); await f.engine.tick(); expect(f.game.close).toHaveBeenCalledExactlyOnceWith("sell-1");
-    const reads = vi.mocked(f.game.inventory).mock.calls.length;
-    f.advance(100); await f.engine.tick(); expect(f.game.inventory).toHaveBeenCalledTimes(reads);
-  });
-
-  // Sub-second intervals are capped by the server's chat spam limit (see chatBudget.test.ts).
-  it.each([1, 2])("keeps a %ss sell interval across repeated cycles without a 1.5s command floor", async interval => {
-    const f = fixture({ autosell_enabled: true, autosell_interval_seconds: interval });
-    let cycle = 0;
-    vi.mocked(f.game.chat).mockImplementation(async () => { f.sellMenu(`sale-${++cycle}`); });
-    vi.mocked(f.game.click).mockImplementation(async () => { f.inventory({ slots: [] }); });
-    vi.mocked(f.game.close).mockImplementation(async () => { f.inventory({ menuId: "player", containerSlots: [], slots: [] }); });
-    await f.engine.spawned(); f.advance(2000);
-    for (let i = 0; i < 12; i++) {
-      if (i) { f.advance(interval * 1000 - 1); await f.engine.tick(); expect(f.game.chat).toHaveBeenCalledTimes(i); f.advance(1); }
-      for (let tick = 0; tick < 4; tick++) await f.engine.tick();
-      expect(f.game.chat).toHaveBeenCalledTimes(i + 1);
-    }
-    expect(f.game.click).toHaveBeenCalledTimes(12); expect(f.emit).not.toHaveBeenCalled();
-  });
-
-  it("measures the next sale from dispatch instead of adding the command RPC latency", async () => {
-    const f = fixture({ autosell_enabled: true, autosell_interval_seconds: 2 });
-    vi.mocked(f.game.chat).mockImplementation(async () => { f.advance(500); f.sellMenu(); });
-    vi.mocked(f.game.click).mockImplementation(async () => { f.inventory({ slots: [] }); });
-    vi.mocked(f.game.close).mockImplementation(async () => { f.inventory({ menuId: "player", containerSlots: [], slots: [] }); });
-    await f.engine.spawned(); f.advance(2000);
-    for (let i = 0; i < 4; i++) await f.engine.tick();
-    f.advance(1499); await f.engine.tick(); expect(f.game.chat).toHaveBeenCalledTimes(1);
-    f.advance(1); await f.engine.tick(); expect(f.game.chat).toHaveBeenCalledTimes(2);
-  });
-
-  it("retries a failed sale without adding a 1.5s cooldown", async () => {
-    const f = fixture({ autosell_enabled: true, autosell_interval_seconds: 0.25 });
-    await f.engine.spawned(); f.advance(2000); await f.engine.tick();
-    f.advance(10000); await f.engine.tick(); await f.engine.tick();
-    expect(f.game.chat).toHaveBeenCalledTimes(2);
-  });
-
-  it("waits for content in a newly opened empty sale menu before closing it", async () => {
-    const f = fixture({ autosell_enabled: true }); await f.engine.spawned(); f.advance(2000); await f.engine.tick();
-    f.sellMenu(); f.inventory({ slots: [] }); await f.engine.tick();
-    f.advance(400); await f.engine.tick(); expect(f.game.close).not.toHaveBeenCalled();
-    f.inventory({ slots: [slot(2)] }); await f.engine.tick();
-    expect(f.game.click).toHaveBeenCalledWith("sell-1", 2, "transfer");
-  });
-
-  it("accepts a server payout when hoppers refill the transferred slot to the same count", async () => {
-    const f = fixture({ autosell_enabled: true }); await f.engine.spawned(); f.advance(2000); await f.engine.tick();
-    f.sellMenu(); f.inventory({ slots: [slot(2), slot(3)] }); await f.engine.tick();
-    f.engine.onChat(null, "[HugoSMP] +$121,60 (Basis: $64, Bonus: +$57,60 durch 1.9x)");
-    f.advance(100); await f.engine.tick();
-    expect(f.game.click).toHaveBeenLastCalledWith("sell-1", 3, "transfer");
-    expect(f.emit).not.toHaveBeenCalled();
-  });
-
-  it("ignores player payout imitations and retains a finite deadline for a genuinely stalled transfer", async () => {
-    const f = fixture({ autosell_enabled: true }); await f.engine.spawned(); f.advance(2000); await f.engine.tick(); f.sellMenu(); await f.engine.tick();
-    f.engine.onChat("attacker", "[HugoSMP] +$121,60 (Basis: $64, Bonus: +$57,60 durch 1.9x)");
-    f.engine.onChat(null, "<attacker> [HugoSMP] +$121,60 (Basis: $64, Bonus: +$57,60 durch 1.9x)");
-    f.advance(5000); await f.engine.tick();
-    expect(f.emit).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("Item-Transfer wurde nicht bestätigt") }));
-    expect(f.game.click).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not apply the menu-opening deadline to a sale that is still making progress", async () => {
-    const f = fixture({ autosell_enabled: true }); await f.engine.spawned(); f.advance(2000); await f.engine.tick(); f.sellMenu();
-    f.inventory({ playerSlots: [2, 3, 4, 5], slots: [slot(2), slot(3), slot(4), slot(5)] });
-    await f.engine.tick();
-    for (let i = 2; i <= 5; i++) {
-      f.inventory({ slots: Array.from({ length: 5 - i }, (_, n) => slot(i + n + 1)) });
-      f.advance(4000); await f.engine.tick();
-    }
-    expect(f.game.click).toHaveBeenCalledTimes(4);
-    expect(f.game.close).toHaveBeenCalledExactlyOnceWith("sell-1"); expect(f.emit).not.toHaveBeenCalled();
-  });
-
-  it("starts the acknowledgment budget after the RPC and preserves payouts received during the click", async () => {
-    const f = fixture({ autosell_enabled: true }); await f.engine.spawned(); f.advance(2000); await f.engine.tick(); f.sellMenu();
-    vi.mocked(f.game.click).mockImplementationOnce(async () => {
-      f.advance(8000);
-      f.engine.onChat("HugoSMP", "+$121,60 (Basis: $64, Bonus: +$57,60 durch 1.9x)");
-    });
-    await f.engine.tick(); f.advance(100); await f.engine.tick();
-    expect(f.game.close).toHaveBeenCalledExactlyOnceWith("sell-1"); expect(f.emit).not.toHaveBeenCalled();
-  });
-
-  it("waits for a delayed transfer acknowledgment after a slow click rather than immediately timing out", async () => {
-    const f = fixture({ autosell_enabled: true }); await f.engine.spawned(); f.advance(2000); await f.engine.tick(); f.sellMenu();
-    vi.mocked(f.game.click).mockImplementationOnce(async () => { f.advance(8000); });
-    await f.engine.tick(); f.advance(100); await f.engine.tick();
-    expect(f.game.close).not.toHaveBeenCalled(); expect(f.emit).not.toHaveBeenCalled();
-    f.inventory({ slots: [] }); f.advance(100); await f.engine.tick();
-    expect(f.game.close).toHaveBeenCalledExactlyOnceWith("sell-1");
-  });
-
-  it("does not revive an old sale if a teleport happens while its command is being sent", async () => {
-    const f = fixture({ autosell_enabled: true }); await f.engine.spawned(); f.advance(2000);
-    vi.mocked(f.game.chat).mockImplementationOnce(async () => { f.engine.transition(); });
-    await f.engine.tick(); f.sellMenu(); f.advance(100); await f.engine.tick();
-    expect(f.game.click).not.toHaveBeenCalled(); expect(f.game.close).not.toHaveBeenCalled();
-  });
-
-  it("waits for delayed menus and does not abandon ownership after half a second", async () => {
-    const f = fixture({ autosell_enabled: true }); await f.engine.spawned(); f.advance(2000); await f.engine.tick();
-    f.advance(1500); await f.engine.tick(); f.sellMenu(); await f.engine.tick();
-    expect(f.game.click).toHaveBeenCalledExactlyOnceWith("sell-1", 2, "transfer");
-  });
-
-  it("recovers missing replies and rejected transfers with finite retry deadlines", async () => {
-    const f = fixture({ autosell_enabled: true, autosell_interval_seconds: 60 }); await f.engine.spawned(); f.advance(2000); await f.engine.tick();
-    f.advance(10_000); await f.engine.tick(); f.advance(1500); await f.engine.tick();
-    expect(f.game.chat).toHaveBeenCalledTimes(2);
-    f.sellMenu(); vi.mocked(f.game.click).mockRejectedValueOnce(new Error("menu changed")); await f.engine.tick();
-    f.inventory({ menuId: "player", containerSlots: [] }); f.advance(1500); await f.engine.tick();
-    expect(f.game.chat).toHaveBeenCalledTimes(3);
-  });
-
-  it("abandons stale sale menus after teleport, then resumes using the new menu identity", async () => {
-    const f = fixture({ autosell_enabled: true }); await f.engine.spawned(); f.advance(2000); await f.engine.tick(); f.sellMenu(); await f.engine.tick();
-    f.engine.transition(); f.inventory({ menuId: "player-new", containerSlots: [], slots: [] }); f.advance(2000); await f.engine.tick();
-    f.sellMenu("sell-new"); await f.engine.tick();
-    expect(f.game.click).toHaveBeenLastCalledWith("sell-new", 2, "transfer");
-  });
-
   it("resumes after the exact restart pause, including a respawn inside that pause", async () => {
     const f = fixture({ autosell_enabled: true }); await f.engine.spawned();
     f.engine.pause(0, 120_000); f.advance(60_000); f.engine.joining(); await f.engine.spawned(); await f.engine.tick();
     f.advance(59_999); await f.engine.tick(); expect(f.game.chat).not.toHaveBeenCalled();
     f.advance(1); await f.engine.tick(); expect(f.game.chat).toHaveBeenCalledWith("/sell");
-  });
-
-  it("leaves foreign/manual menus alone and never clicks a replacement menu", async () => {
-    const f = fixture({ autosell_enabled: true }); await f.engine.spawned(); f.advance(2000); await f.engine.tick();
-    f.inventory({ menuId: "foreign", title: "Personal chest", containerSlots: [0, 1], slots: [slot(2)] });
-    await f.engine.tick(); f.advance(60_000); await f.engine.tick();
-    expect(f.game.click).not.toHaveBeenCalled(); expect(f.game.close).not.toHaveBeenCalled();
-  });
-
-  it("preempts automatic selling and keeps the separate manual command budget", async () => {
-    const f = fixture({ autosell_enabled: true }); await f.engine.spawned(); f.advance(2000); await f.engine.tick(); f.sellMenu(); await f.engine.tick();
-    f.engine.enqueue("chat", "/home base"); await f.engine.tick();
-    expect(f.game.close).toHaveBeenCalledWith("sell-1"); expect(f.game.chat).toHaveBeenLastCalledWith("/home base");
-    f.inventory({ containerSlots: [], menuId: "player" });
-    f.engine.enqueue("chat", "/first"); f.engine.enqueue("chat", "/second"); f.engine.enqueue("chat", "/third");
-    await f.engine.tick(); await f.engine.tick(); await f.engine.tick();
-    expect(f.game.chat).toHaveBeenCalledWith("/second"); expect(f.game.chat).not.toHaveBeenCalledWith("/third");
-    f.advance(1500); await f.engine.tick(); expect(f.game.chat).toHaveBeenLastCalledWith("/third");
-  });
-
-  it("closes the active sale menu only once before dispatching a manual command", async () => {
-    const f = fixture({ autosell_enabled: true }); await f.engine.spawned(); f.advance(2000); await f.engine.tick(); f.sellMenu(); await f.engine.tick();
-    f.engine.enqueue("chat", "/homes"); await f.engine.tick();
-    expect(f.game.close).toHaveBeenCalledExactlyOnceWith("sell-1");
-    expect(f.game.chat).toHaveBeenLastCalledWith("/homes");
   });
 
   it("identifies a failed manual command without silently repeating an ambiguous send", async () => {
@@ -472,17 +274,15 @@ describe("Minecraft automation", () => {
 
 describe("recovery without command bursts", () => {
   it("dispatches typed commands despite repeated inventory saving rejections and broken telemetry", async () => {
-    const f = fixture({ autosell_enabled: true }); f.game.nativeAutosell = true;
-    f.game.suspendSell = vi.fn(async () => { throw Error("settings blocked"); });
+    const f = fixture({ autosell_enabled: true });
     f.game.inventory = vi.fn(async () => { throw Error("telemetry missing"); });
     await f.engine.spawned();
     for (let i = 0; i < 365; i++) f.engine.onChat(null, "[HugoSMP] Du kannst dies nicht tun, weil dein Inventar gerade gespeichert oder geladen wird.");
     f.engine.enqueue("chat", "/homes"); await f.engine.tick();
     expect(f.game.chat).toHaveBeenCalledExactlyOnceWith("/homes");
-    expect(f.game.suspendSell).not.toHaveBeenCalled(); expect(f.game.inventory).not.toHaveBeenCalled();
   });
   it("preserves intentional repeated typed commands in order, while bounding the queue", async () => {
-    const f = fixture(); f.game.nativeAutosell = true; await f.engine.spawned();
+    const f = fixture(); await f.engine.spawned();
     for (let i = 0; i < 2; i++) f.engine.enqueue("chat", "/homes");
     await f.engine.tick(); await f.engine.tick();
     expect(f.game.chat).toHaveBeenCalledTimes(2);
@@ -512,8 +312,8 @@ describe("recovery without command bursts", () => {
   });
 });
 
-it("sleeps between native maintenance deadlines, wakes for manual commands and releases stopped tasks", async () => {
-  const f = fixture({ crouch_enabled: true, autosell_enabled: true }); f.game.nativeAutosell = true;
+it("sleeps between maintenance deadlines, wakes for manual commands and releases stopped tasks", async () => {
+  const f = fixture({ crouch_enabled: true });
   await f.engine.spawned(); expect(f.engine.needsTick()).toBe(true);
   await f.engine.tick(); expect(f.engine.needsTick()).toBe(false);
   f.advance(3000); expect(f.engine.needsTick()).toBe(true); await f.engine.tick();

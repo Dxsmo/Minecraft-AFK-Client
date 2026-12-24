@@ -19,7 +19,7 @@ function maxSpamCounter(times: number[]): number {
   return max;
 }
 
-it("a 0.25 s AutoSell interval never reaches the server's spam kick (disconnect.spam)", async () => {
+it("reopening /sell on a server that keeps closing it never reaches the server's spam kick (disconnect.spam)", async () => {
   let now = 100_000;
   let inventory: GameInventory = { menuId: "player", title: "Inventory", containerSlots: [], playerSlots: [2, 3], slots: [] };
   const sent: number[] = [];
@@ -29,7 +29,8 @@ it("a 0.25 s AutoSell interval never reaches the server's spam kick (disconnect.
     close: vi.fn(async () => { inventory = { menuId: "player", title: "Inventory", containerSlots: [], playerSlots: [2, 3], slots: [] }; }) };
   const engine = new AutomationBehaviors({ autosell_enabled: true, autosell_interval_seconds: 0.25 }, game, vi.fn(), () => now);
   await engine.spawned();
-  for (let i = 0; i < 1200; i++) { now += 50; await engine.tick(); }
+  // The server closes every menu at once; a command each time would continue immediately.
+  for (let i = 0; i < 1200; i++) { now += 50; if (i % 3 === 0) engine.cancelForeground(); await engine.tick(); }
   expect(sent.length).toBeGreaterThan(40);
   expect(maxSpamCounter(sent)).toBeLessThanOrEqual(AUTOMATIC_CHAT_LIMIT);
 });

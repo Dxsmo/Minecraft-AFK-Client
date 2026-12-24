@@ -34,7 +34,6 @@ const publicAccountSelect = {
   autoSellEnabled: true,
   autoSellIntervalSeconds: true,
   autoSellCommand: true,
-  autoSellMode: true,
   lastSellAt: true,
   spawnerType: true,
   spawnerActions: true,

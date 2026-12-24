@@ -90,7 +90,6 @@ export interface MinecraftAccount {
   autoSellEnabled: boolean;
   autoSellIntervalSeconds: number;
   autoSellCommand: string;
-  autoSellMode: "OLD" | "NEW";
   lastSellAt: string | null;
   spawnerType: string;
   spawnerActions: Record<string, SpawnerAction>;

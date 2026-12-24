@@ -175,7 +175,7 @@ it.each(["1.21.50", "1.21.130", "1.26.40", "1.26.51"])("invalidates stale invent
   inventory.request(Date.now());
   inventory.onOpen({ window_id: "first", window_type: "container" });
   inventory.onContent({ window_id: "first", input: Array.from({ length: 27 }, emptyItem) });
-  inventory.tick(Date.now());
+  inventory.clickMenu(inventory.snapshot(() => "stone").menuId, 27, "transfer");
   const requestId = sent[0].params.requests[0].request_id;
   expect(sent[0].name).toBe("item_stack_request");
   client.readPacket(invalidInventorySlot(serializer));
@@ -183,7 +183,7 @@ it.each(["1.21.50", "1.21.130", "1.26.40", "1.26.51"])("invalidates stale invent
   expect(errors).toEqual([]);
   expect(warnings[0]).toContain("inventory_slot");
   expect(warnings[0]).toContain("AutoSell wartet auf vollständige Inventardaten");
-  expect(inventory.synchronized).toBe(false);
+  expect(() => inventory.snapshot(() => "stone")).toThrow("synchronisiert");
   expect(sent.at(-1)!.name).toBe("container_close");
   inventory.reset(); // a world reset must not turn the lost baseline into empty stacks
   inventory.onResponse({ responses: [{ request_id: requestId, status: "ok" }] });
@@ -193,33 +193,31 @@ it.each(["1.21.50", "1.21.130", "1.26.40", "1.26.51"])("invalidates stale invent
   client.readPacket(serializer.createPacketBuffer({ name: "inventory_content", params: {
     window_id: "inventory", input: [stack(101)], container: containerName, storage_item: emptyItem(),
   } }));
-  expect(inventory.synchronized).toBe(false);
+  expect(() => inventory.snapshot(() => "stone")).toThrow("synchronisiert");
   inventory.request(Date.now()); inventory.onOpen({ window_id: "first", window_type: "container" });
   inventory.onContent({ window_id: "first", input: Array.from({ length: 27 }, emptyItem) });
-  inventory.tick(Date.now());
   expect(sent.filter(packet => packet.name === "item_stack_request")).toHaveLength(1);
   client.readPacket(serializer.createPacketBuffer({ name: "inventory_content", params: {
     window_id: "inventory", input: Array.from({ length: 36 }, (_, index) => index === 0 ? stack(101) : emptyItem()),
     container: containerName, storage_item: emptyItem(),
   } }));
-  expect(inventory.synchronized).toBe(true);
-  inventory.tick(Date.now());
+  inventory.clickMenu(inventory.snapshot(() => "stone").menuId, 27, "transfer");
   const requests = sent.filter(packet => packet.name === "item_stack_request");
   expect(requests).toHaveLength(2);
   expect(requests[1].params.requests[0].actions[0].source.stack_id).toBe(101);
 });
 
-it("keeps manual commands working while automatic sales wait for inventory recovery", () => {
+it("keeps manual commands working while automatic sales wait for inventory recovery", async () => {
   const { client, inventory, serializer, behavior, sent } = setup("1.26.51");
   behavior.updateConfig({ autosell_enabled: true, autosell_interval_seconds: 1 });
   behavior.markSpawned();
   client.readPacket(invalidInventorySlot(serializer));
-  vi.advanceTimersByTime(10_000); behavior.onTick();
+  await vi.advanceTimersByTimeAsync(10_000); behavior.onTick(); await vi.advanceTimersByTimeAsync(0);
   expect(sent.filter(packet => packet.name === "command_request")).toEqual([]);
   behavior.enqueueChat("/home farm"); behavior.onTick();
   expect(sent.find(packet => packet.name === "command_request")!.params.command).toBe("/home farm");
   inventory.onContent({ window_id: "inventory", input: Array.from({ length: 36 }, emptyItem) });
-  vi.advanceTimersByTime(5_000); behavior.onTick();
+  await vi.advanceTimersByTimeAsync(5_000); behavior.onTick(); await vi.advanceTimersByTimeAsync(0);
   expect(sent.filter(packet => packet.name === "command_request").map(packet => packet.params.command)).toEqual(["/home farm", "/sell"]);
 });
 
@@ -264,5 +262,5 @@ it("uses valid network-NBT menu titles and removes cached titles after an unread
   client.readPacket(invalidBlockNbt);
   inventory.onOpen({ window_id: "first", window_type: "container", coordinates: { x: 0, y: 64, z: 0 } });
   expect(inventory.busy).toBe(false);
-  expect(inventory.blocked).toBe(true);
+  expect(inventory.mouseBlocked).toBe(true);
 });

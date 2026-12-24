@@ -175,7 +175,7 @@ describe("website-only multiplier scan", () => {
     expect(events().find(event => event.type === 'warning')?.message).toContain('Tooltips vollständig 8/9');
     expect(sender.packet).toHaveBeenCalledExactlyOnceWith('container_close', { window_id: 3, window_type: 'container', server: false });
     expect(inventory.readingMultipliers).toBe(false);
-    expect(inventory.blocked).toBe(false);
+    expect(inventory.mouseBlocked).toBe(false);
     expect(sender.send).not.toHaveBeenCalled();
   });
 

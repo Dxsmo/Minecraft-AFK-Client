@@ -134,5 +134,4 @@ it("delivers the repaired menu title to inventory without warning, discarding or
   expect(errors).toEqual([]);
   inventory.onOpen({ window_id: "first", window_type: "container", coordinates: { x: 21, y: 0, z: 12 } });
   expect(inventory.busy).toBe(true);
-  expect(inventory.blocked).toBe(false);
 });

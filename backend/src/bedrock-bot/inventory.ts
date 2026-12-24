@@ -7,7 +7,6 @@ export type BedrockItem = { network_id: number; count?: number; stack_id?: numbe
 type WindowId = number | string;
 type Container = { id: WindowId; type: string; items: BedrockItem[] | null; owned: boolean; position: string | null; manual: boolean; title: string | null };
 type Pending = { id: number; source: number; destination: number; item: BedrockItem; sentAt: number };
-const SELL_MENU_TIMEOUT_MS = 500;
 const empty = (): BedrockItem => ({ network_id: 0 });
 const present = (item: BedrockItem | undefined): item is BedrockItem => !!item?.network_id && (item.count ?? 0) > 0;
 const positionKey = (position: unknown): string | null => {
@@ -35,16 +34,14 @@ function multiplierItem(item: BedrockItem): SellMultiplier | null {
 
 const boundedText = (value: unknown) => Array.from(tooltipText(value).replace(/[\r\n]/g, ' ')).slice(0, 160).join('');
 
-/** Only the sell command's own GUI is automated. Inventory pickup traffic never
- * postpones the loading deadline, so a busy farm cannot starve selling. */
+/** Server-owned view of the player inventory and the open menu. Nothing is
+ * predicted; the shared scheduler decides what to click. */
 export class BedrockInventory {
   private player: BedrockItem[] | null = null;
   private container: Container | null = null;
   private requestedAt: number | null = null;
-  private targets: number[] | null = null;
   private pending = new Map<number, Pending>();
   private nextRequestId = -1;
-  private openedAt = 0;
   private manualGuardUntil = 0;
   private cancelledSellUntil = 0;
   private titles = new Map<string, string>();
@@ -54,13 +51,12 @@ export class BedrockInventory {
   private multiplierScan: { deadline: number; windowId: WindowId | null } | null = null;
   private menuGeneration = 0;
   private foregroundRequest: { id: number; menu: string; slot: number; item: BedrockItem } | null = null;
-  /** The /sell menu the new AutoSell mode keeps open (snapshot menu id). */
+  /** The /sell menu AutoSell keeps open (snapshot menu id). */
   keptMenu: string | null = null;
   constructor(private sender: BotSender) {}
 
+  /** Our own /sell is pending or its menu is open. */
   get busy(): boolean { return this.requestedAt != null || !!this.container?.owned; }
-  get blocked(): boolean { return !!this.container && !this.container.owned; }
-  get synchronized(): boolean { return !this.needsFullPlayerContent; }
   get readingMultipliers(): boolean { return this.multiplierScan !== null; }
   /** Any open menu pauses the auto button, except the kept /sell menu. */
   get mouseBlocked(): boolean { return (!!this.container && this.menuIdentity() !== this.keptMenu) || this.needsFullPlayerContent; }
@@ -77,7 +73,8 @@ export class BedrockInventory {
     this.manualGuardUntil = 0;
     this.multiplierScan = { deadline: now + 10_000, windowId: null };
   }
-  request(now: number): void { this.cancelledSellUntil = 0; this.requestedAt = now; this.targets = null; }
+  /** Our own /sell goes out now: the menu answering it belongs to AutoSell. */
+  request(now: number): void { this.cancelledSellUntil = 0; this.manualGuardUntil = 0; this.requestedAt = now; }
 
   reset(): void {
     this.menuGeneration++; this.foregroundRequest = null;
@@ -85,7 +82,7 @@ export class BedrockInventory {
     this.titles.clear(); this.manualGuardUntil = 0; this.cancelledSellUntil = 0;
     this.player = null; this.container = null; this.requestedAt = null;
     this.hotbarSlot = 0;
-    this.targets = null; this.pending.clear();
+    this.pending.clear();
   }
 
   /** A lost inventory packet makes every cached stack potentially stale.
@@ -109,7 +106,7 @@ export class BedrockInventory {
       this.cancelledSellUntil = manualSell ? 0 : this.busy ? Date.now() + 10_000 : this.cancelledSellUntil;
     }
     if (this.container && (this.container.owned || closeForeign || scanOwned)) this.close();
-    this.requestedAt = null; this.targets = null; this.pending.clear();
+    this.requestedAt = null; this.pending.clear();
   }
 
   onOpen(packet: { window_id: WindowId; window_type: string; coordinates?: unknown }): void {
@@ -123,7 +120,7 @@ export class BedrockInventory {
     const owned = !manual && packet.window_type === "container" && (recentRequest || (!!title && sellTitle(title)));
     this.container = { id: packet.window_id, type: packet.window_type, items: null, owned, position, manual, title: title ?? null };
     if (this.multiplierScan && packet.window_type === "container") this.multiplierScan.windowId = packet.window_id;
-    this.openedAt = now; this.targets = null; this.pending.clear();
+    this.pending.clear();
     if (title && sellTitle(title) && now < this.cancelledSellUntil) this.close();
   }
 
@@ -150,7 +147,7 @@ export class BedrockInventory {
   onClose(packet: { window_id: WindowId }): void {
     if (this.container?.id !== packet.window_id) return;
     if (this.multiplierScan?.windowId === packet.window_id) this.cancelMultiplierScan();
-    this.container = null; this.requestedAt = null; this.targets = null; this.pending.clear();
+    this.container = null; this.requestedAt = null; this.pending.clear();
     this.foregroundRequest = null;
   }
 
@@ -241,10 +238,9 @@ export class BedrockInventory {
       const pending = this.pending.get(response.request_id);
       if (!pending) continue;
       if (response.status !== "ok") {
-        // A sell menu can refuse tools/non-sellable items. Continue with other
-        // slots instead of letting one rejected hotbar item block every sale.
+        // A sell menu can refuse tools/non-sellable items; the scheduler tries again.
         this.pending.delete(pending.id);
-        this.logFailure("Server hat einen Item-Transfer abgelehnt; überspringe diesen Slot");
+        this.logFailure("Server hat einen Item-Transfer abgelehnt");
         continue;
       }
       for (const container of response.containers ?? []) {
@@ -264,62 +260,6 @@ export class BedrockInventory {
       // are authoritative. Finish this slot once; new pickups wait for next cycle.
       this.pending.delete(pending.id);
     }
-  }
-
-  tick(now: number): void {
-    if (this.needsFullPlayerContent) return;
-    if (!this.busy) return;
-    const menu = this.container;
-    if (!menu?.owned) {
-      if (this.requestedAt != null && now - this.requestedAt >= SELL_MENU_TIMEOUT_MS) this.interrupt();
-      return;
-    }
-    if (now - this.openedAt >= 10_000) { this.fail("Verkaufsmenü/Inventar nicht vollständig bestätigt (10s Timeout)"); return; }
-    if (this.pending.size) {
-      if ([...this.pending.values()].some(pending => now - pending.sentAt >= 2_000)) this.fail("Item-Transfer nicht bestätigt (2s Timeout)");
-      return;
-    }
-    if (!menu.items || !this.player) return;
-    this.targets ??= Array.from({ length: Math.min(36, this.player.length) }, (_, i) => i).filter(i => present(this.player![i]));
-    // Reserve a different empty destination for every in-flight source. Send
-    // the whole batch before waiting, so a full inventory costs one round trip
-    // rather than up to 36. Cached counts remain server-owned throughout.
-    const reserved = new Set<number>();
-    while (this.targets.length) {
-      const source = this.targets[0];
-      const item = this.player[source];
-      if (!present(item)) { this.targets.shift(); continue; }
-      // Empty destinations avoid merging stacks with unknown server stack limits.
-      const destination = menu.items.findIndex((item, index) => !present(item) && !reserved.has(index));
-      if (destination < 0) break;
-      this.targets.shift();
-      const requestId = this.nextRequestId--;
-      const count = Math.min(255, item.count!);
-      let sent: boolean;
-      if (this.sender.authoritativeInventory) {
-        if (!Number.isInteger(item.stack_id) || item.stack_id! <= 0) { this.fail("Stack-ID fehlt; warte auf Inventarsynchronisation"); return; }
-        const slot = (container_id: string, index: number, stack_id: number) => ({
-          slot_type: { container_id }, slot: index, stack_id,
-        });
-        sent = this.sender.packet("item_stack_request", { requests: [{ request_id: requestId,
-          actions: [{ type_id: "place", count,
-            source: slot("hotbar_and_inventory", source, item.stack_id!),
-            destination: slot("container", destination, 0) }],
-          custom_names: [], cause: "chat_public",
-        }] });
-      } else {
-        sent = this.sender.packet("inventory_transaction", { transaction: {
-          legacy: { legacy_request_id: 0 }, transaction_type: "normal", actions: [
-            { source_type: "container", inventory_id: "inventory", slot: source, old_item: item, new_item: empty() },
-            { source_type: "container", inventory_id: menu.id, slot: destination, old_item: empty(), new_item: item },
-          ],
-        } });
-      }
-      if (!sent) { this.fail("Item-Transfer konnte nicht gesendet werden"); return; }
-      this.pending.set(requestId, { id: requestId, source, destination, item: { ...item }, sentAt: now });
-      reserved.add(destination);
-    }
-    if (!this.pending.size) this.close();
   }
 
   private confirmLegacyTransfer(): void {
@@ -394,7 +334,7 @@ export class BedrockInventory {
     }
   }
 
-  /** Shift-click equivalent for the kept /sell menu: one player stack into a
+  /** Shift-click equivalent for the open /sell menu: one player stack into a
    * free menu slot. Several may be in flight; the server's responses and
    * inventory packets stay authoritative (no depletion is predicted). */
   private transferToMenu(items: BedrockItem[], source: number, item: BedrockItem): void {
@@ -431,7 +371,7 @@ export class BedrockInventory {
     if (this.container) this.sender.packet("container_close", {
       window_id: this.container.id, window_type: this.container.type, server: false,
     });
-    this.container = null; this.requestedAt = null; this.targets = null; this.pending.clear();
+    this.container = null; this.requestedAt = null; this.pending.clear();
   }
 
   private logFailure(reason: string): void {
@@ -439,10 +379,5 @@ export class BedrockInventory {
       this.lastFailureAt = Date.now();
       emit({ type: "behavior_log", message: `Bedrock AutoSell: ${reason}; versuche es weiter` });
     }
-  }
-
-  private fail(reason: string): void {
-    this.logFailure(reason);
-    this.interrupt();
   }
 }

@@ -33,9 +33,6 @@ export interface Config {
   auto_button?: "off" | "left" | "right";
   autosell_enabled?: boolean;
   autosell_interval_seconds?: number;
-  autosell_command?: string;
-  /** "old": /sell every interval; "new": /sell menu stays open, its sell button is clicked every interval. */
-  autosell_mode?: "old" | "new";
   autosell_pause_after_ms?: number;
   autosell_resume_after_ms?: number;
   spawner_type?: string;
@@ -62,9 +59,6 @@ export interface BehaviorConfig {
   auto_button?: "off" | "left" | "right";
   autosell_enabled?: boolean;
   autosell_interval_seconds?: number;
-  autosell_command?: string;
-  /** "old": /sell every interval; "new": /sell menu stays open, its sell button is clicked every interval. */
-  autosell_mode?: "old" | "new";
 }
 
 /** Commands received on stdin (one JSON object per line), tagged by `type`. */

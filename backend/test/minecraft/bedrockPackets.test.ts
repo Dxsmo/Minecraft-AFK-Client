@@ -488,227 +488,58 @@ describe("Bedrock automation with the installed wire codec", () => {
     expect(inputFlag(packets[0].params, "start_sneaking")).toBe(true);
   });
 
-  it.each(["1.21.50", "1.21.130", "1.26.40", "1.26.51"])("transfers actual stacks and closes only after matching acknowledgements in %s", version => {
+  it.each(["1.21.50", "1.21.130", "1.26.40", "1.26.51", "1.26.60"])("places every player stack into its own free menu slot without predicting the result in %s", version => {
     const { inventory, packets } = setup(version);
     open(inventory, [stack(99), stack(101, 32)]);
-    inventory.tick(Date.now());
-    const request = packets[0].params.requests[0];
-    expect(request.actions[0]).toMatchObject({ type_id: "place", count: 64,
-      source: { slot_type: { container_id: "hotbar_and_inventory" }, slot: 0, stack_id: 99 }, destination: { slot_type: { container_id: "container" }, slot: 0, stack_id: 0 } });
-    inventory.onResponse({ responses: [{ request_id: -999, status: "ok" }] });
-    inventory.tick(Date.now()); expect(packets).toHaveLength(2);
-    ack(inventory, request.request_id, 0, 0);
-    inventory.tick(Date.now());
-    expect(packets[1].params.requests[0].actions[0].destination.slot).toBe(1);
-    ack(inventory, packets[1].params.requests[0].request_id, 1, 1, 32);
-    inventory.tick(Date.now());
-    expect(packets[2].name).toBe("container_close");
-    expect(inventory.busy).toBe(false);
+    const menu = inventory.snapshot(() => "stone").menuId;
+    inventory.clickMenu(menu, 27, "transfer"); inventory.clickMenu(menu, 28, "transfer");
+    const requests = packets.map(packet => packet.params.requests[0]);
+    expect(requests.map(request => request.actions[0])).toEqual([
+      expect.objectContaining({ type_id: "place", count: 64, source: expect.objectContaining({ slot: 0, stack_id: 99 }), destination: expect.objectContaining({ slot: 0 }) }),
+      expect.objectContaining({ type_id: "place", count: 32, source: expect.objectContaining({ slot: 1, stack_id: 101 }), destination: expect.objectContaining({ slot: 1 }) }),
+    ]);
+    expect(() => inventory.clickMenu(menu, 27, "transfer")).toThrow("läuft noch");
+    expect(inventory.snapshot(() => "stone").slots.map(slot => slot.slot)).toEqual([27, 28]);
+    // Replies in any order; a refused stack stays in the inventory.
+    ack(inventory, requests[1].request_id, 1, 1, 32);
+    inventory.onResponse({ responses: [{ request_id: requests[0].request_id, status: "error" }] });
+    expect(inventory.snapshot(() => "stone").slots.map(slot => slot.slot)).toEqual([1, 27]);
   });
 
   it("uses legacy inventory transactions only when the server advertises them", () => {
     const { inventory, sender, packets } = setup(); sender.authoritativeInventory = false;
-    open(inventory); inventory.tick(Date.now());
+    open(inventory);
+    const menu = inventory.snapshot(() => "stone").menuId;
+    inventory.clickMenu(menu, 27, "transfer");
     expect(packets[0].name).toBe("inventory_transaction");
     expect(packets[0].params.transaction.actions[0]).toMatchObject({ old_item: { count: 64 }, new_item: { network_id: 0 } });
-    inventory.onSlot({ window_id: "inventory", slot: 0, item: empty() });
-    inventory.tick(Date.now()); expect(packets).toHaveLength(1);
-    inventory.onSlot({ window_id: "first", slot: 0, item: stack(100) });
-    inventory.tick(Date.now()); expect(packets.at(-1)!.name).toBe("container_close");
+    expect(() => inventory.clickMenu(menu, 27, "transfer")).toThrow("läuft noch");
   });
 
-  it.each(["1.21.50", "1.21.130", "1.26.40", "1.26.51"])("keeps one-second full-inventory cycles with delayed, out-of-order %s replies and immediate refills", version => {
-    const { sender, packets } = setup(version);
-    const behavior = new BehaviorState({ host: "localhost", port: 19132, auth_type: "offline", username: "Bot", cache_dir: "",
-      autosell_enabled: true, autosell_interval_seconds: 1 }, sender);
-    behavior.markSpawned(); vi.advanceTimersByTime(250); behavior.onTick();
-    for (let cycle = 0; cycle < 60; cycle++) {
-      expect(packets.filter(packet => packet.name === "command_request")).toHaveLength(cycle + 1);
-      vi.advanceTimersByTime(100);
-      const items = Array.from({ length: 36 }, (_, i) => stack(1000 + cycle * 36 + i));
-      behavior.inventory.onContent({ window_id: "inventory", input: items });
-      behavior.inventory.onOpen({ window_id: "first", window_type: "container" });
-      behavior.inventory.onContent({ window_id: "first", input: Array.from({ length: 54 }, empty) });
-      const start = packets.length;
-      behavior.onTick();
-      const requests = packets.slice(start).filter(packet => packet.name === "item_stack_request");
-      expect(requests).toHaveLength(36);
-      expect(requests.every(packet => packet.name === "item_stack_request")).toBe(true);
-      const actions = requests.map(packet => packet.params.requests[0].actions[0]);
-      expect(actions.map(action => action.source.slot)).toEqual(Array.from({ length: 36 }, (_, i) => i));
-      expect(new Set(actions.map(action => action.destination.slot)).size).toBe(36);
-      // No optimistic depletion while the server is still processing.
-      expect(behavior.inventory.snapshot(() => "stone").slots.filter(slot => slot.slot >= 54)).toHaveLength(36);
-      vi.advanceTimersByTime(250);
-      for (const packet of requests.slice(1).reverse()) {
-        const request = packet.params.requests[0], action = request.actions[0];
-        ack(behavior.inventory, request.request_id, action.source.slot, action.destination.slot);
-      }
-      behavior.onTick();
-      expect(behavior.inventory.busy).toBe(true);
-      const first = requests[0].params.requests[0];
-      ack(behavior.inventory, first.request_id, first.actions[0].source.slot, first.actions[0].destination.slot);
-      behavior.inventory.onContent({ window_id: "inventory", input: items });
-      behavior.onTick();
-      expect(packets.at(-1)!.name).toBe("container_close");
-      expect(behavior.inventory.busy).toBe(false);
-      vi.advanceTimersByTime(649); behavior.onTick();
-      expect(packets.filter(packet => packet.name === "command_request")).toHaveLength(cycle + 1);
-      vi.advanceTimersByTime(1); behavior.onTick();
-    }
-    expect(packets.filter(packet => packet.name === "container_close")).toHaveLength(60);
-    expect(vi.mocked(process.stdout.write).mock.calls.map(([line]) => String(line)).join("")).not.toMatch(/AutoSell/);
-  });
-
-  it.each([true, false])("reserves only available destinations and waits for the full batch with authoritative=%s", authoritative => {
-    const { sender, inventory, packets } = setup(); sender.authoritativeInventory = authoritative;
-    open(inventory, Array.from({ length: 36 }, (_, i) => stack(1000 + i)));
-    inventory.tick(Date.now());
-    expect(packets).toHaveLength(27);
-    if (authoritative) {
-      const requests = packets.map(packet => packet.params.requests[0]);
-      expect(new Set(requests.map(request => request.actions[0].destination.slot)).size).toBe(27);
-      for (const request of requests.slice(1)) ack(inventory, request.request_id, request.actions[0].source.slot, request.actions[0].destination.slot);
-      inventory.tick(Date.now()); expect(inventory.busy).toBe(true);
-      ack(inventory, requests[0].request_id, 0, 0);
-    } else {
-      for (let slot = 26; slot > 0; slot--) {
-        inventory.onSlot({ window_id: "inventory", slot, item: empty() });
-        inventory.onSlot({ window_id: "first", slot, item: stack(2000 + slot) });
-      }
-      inventory.tick(Date.now()); expect(inventory.busy).toBe(true);
-      inventory.onSlot({ window_id: "inventory", slot: 0, item: empty() });
-      inventory.onSlot({ window_id: "first", slot: 0, item: stack(2000) });
-    }
-    inventory.tick(Date.now());
-    expect(packets).toHaveLength(28);
-    expect(packets.at(-1)!.name).toBe("container_close");
-    expect(inventory.snapshot(() => "stone").slots.map(slot => slot.slot)).toEqual(Array.from({ length: 9 }, (_, i) => i + 27));
-  });
-
-  it("ignores acknowledgements from an interrupted batch even when the next menu reuses its ID", () => {
+  it("ignores acknowledgements from an interrupted menu even when the next one reuses its ID", () => {
     const { inventory, packets } = setup();
-    open(inventory, [stack(99), stack(100)]); inventory.tick(Date.now());
-    const oldRequests = packets.map(packet => packet.params.requests[0].request_id);
+    open(inventory, [stack(99)]); inventory.clickMenu(inventory.snapshot(() => "stone").menuId, 27, "transfer");
+    const old = packets[0].params.requests[0].request_id;
     inventory.interrupt();
-    open(inventory, [stack(199), stack(200)]); inventory.tick(Date.now());
-    for (const id of oldRequests) ack(inventory, id, 0, 0);
-    inventory.tick(Date.now());
-    expect(inventory.busy).toBe(true);
-    expect(inventory.snapshot(() => "stone").slots.map(slot => slot.count)).toEqual([64, 64]);
-    inventory.onResponse({ responses: [{ request_id: -3, status: "error" }] });
-    inventory.tick(Date.now()); expect(inventory.busy).toBe(true);
-    ack(inventory, -4, 1, 1); inventory.tick(Date.now());
-    expect(inventory.busy).toBe(false);
-  });
-
-  it("keeps the join deadline bounded despite continuous pickups and retries selling", () => {
-    const { sender, packets } = setup();
-    const behavior = new BehaviorState({ host: "localhost", port: 19132, auth_type: "offline", username: "Bot", cache_dir: "", autosell_enabled: true, autosell_interval_seconds: 5 }, sender);
-    behavior.markSpawned(); vi.advanceTimersByTime(300); behavior.onTick();
-    // Deliver the second menu 450ms after its request, before the 500ms deadline.
-    for (let i = 0; i < 109; i++) {
-      behavior.inventory.onSlot({ window_id: "inventory", slot: i % 36, item: stack(1000 + i) });
-      vi.advanceTimersByTime(50); behavior.onTick();
-    }
-    expect(packets.filter(p => p.name === "command_request")).toHaveLength(2);
-    expect(vi.mocked(process.stdout.write).mock.calls.some(([line]) =>
-      /AutoSell.*Timeout/.test(String(line)))).toBe(false);
-    behavior.inventory.onOpen({ window_id: "first", window_type: "container" });
-    behavior.inventory.onContent({ window_id: "first", input: Array.from({ length: 27 }, empty) });
-    behavior.onTick();
-    expect(packets.some(p => p.name === "item_stack_request")).toBe(true);
-  });
-
-  it("leaves foreign menus untouched and lets manual commands interrupt unacknowledged sells", () => {
-    const { sender, inventory, packets } = setup();
-    inventory.onOpen({ window_id: "first", window_type: "container" }); inventory.tick(Date.now());
-    expect(packets).toHaveLength(0); expect(inventory.blocked).toBe(true);
-    const behavior = new BehaviorState({ host: "localhost", port: 19132, auth_type: "offline", username: "Bot", cache_dir: "", autosell_enabled: true }, sender);
-    behavior.markSpawned(); open(behavior.inventory); behavior.inventory.tick(Date.now());
-    behavior.enqueueChat("/home farm"); behavior.onTick();
-    expect(packets.slice(-2).map(p => p.name)).toEqual(["container_close", "command_request"]);
-    expect(packets.at(-1)!.params.command).toBe("/home farm");
-  });
-
-  it("closes delayed sell replies after a manual command and preserves the homes menu", () => {
-    const { sender, packets } = setup();
-    const behavior = new BehaviorState({ host: "localhost", port: 19132, auth_type: "offline", username: "Bot", cache_dir: "", autosell_enabled: true, autosell_interval_seconds: 0.25 }, sender);
-    behavior.markSpawned(); vi.advanceTimersByTime(300); behavior.onTick();
-    behavior.enqueueChat("/homes"); behavior.onTick();
-    const position = { x: 10, y: 70, z: 20 };
-    behavior.inventory.onOpen({ window_id: "first", window_type: "container", coordinates: position });
-    behavior.inventory.onBlockEntity({ coordinates: position, nbt: { value: { CustomName: { value: "Items verkaufen" } } } });
     expect(packets.at(-1)!.name).toBe("container_close");
-    expect(behavior.inventory.blocked).toBe(false);
-    behavior.inventory.onBlockEntity({ coordinates: position, nbt: { value: { CustomName: { value: "Homes" } } } });
-    behavior.inventory.onOpen({ window_id: "first", window_type: "container", coordinates: position });
-    const before = packets.filter(p => p.name === "container_close" || p.name === "item_stack_request" || p.name === "command_request").length;
-    vi.advanceTimersByTime(5100); behavior.onTick();
-    expect(behavior.inventory.blocked).toBe(true);
-    expect(packets.filter(p => p.name === "container_close" || p.name === "item_stack_request" || p.name === "command_request")).toHaveLength(before);
-    // Explicit /sell remains manual even inside the late-response guard.
-    behavior.enqueueChat("/sell"); behavior.onTick();
-    behavior.inventory.onBlockEntity({ coordinates: position, nbt: { value: { CustomName: { value: "Items verkaufen" } } } });
-    behavior.inventory.onOpen({ window_id: "first", window_type: "container", coordinates: position });
-    expect(packets.at(-1)!.name).toBe("command_request");
-    expect(behavior.inventory.blocked).toBe(true);
+    open(inventory, [stack(199)]);
+    ack(inventory, old, 0, 0);
+    expect(inventory.snapshot(() => "stone").slots.map(slot => [slot.slot, slot.count])).toEqual([[27, 64]]);
   });
 
-  it("accepts fresh sell replies again after the manual command pause", () => {
-    const { sender, packets } = setup();
-    const behavior = new BehaviorState({ host: "localhost", port: 19132, auth_type: "offline", username: "Bot", cache_dir: "", autosell_enabled: true, autosell_interval_seconds: 0.25 }, sender);
-    behavior.markSpawned(); vi.advanceTimersByTime(300); behavior.onTick();
-    behavior.enqueueChat("/tpa Steve"); behavior.onTick();
-    vi.advanceTimersByTime(5000); behavior.onTick();
-    expect(packets.filter(p => p.name === "command_request").map(p => p.params.command)).toEqual(["/sell", "/tpa Steve", "/sell"]);
-    const position = { x: 10, y: 70, z: 20 };
-    behavior.inventory.onBlockEntity({ coordinates: position, nbt: { value: { CustomName: { value: "Items verkaufen" } } } });
-    behavior.inventory.onOpen({ window_id: "first", window_type: "container", coordinates: position });
-    behavior.inventory.onContent({ window_id: "inventory", input: Array.from({ length: 36 }, (_, i) => i === 0 ? stack() : empty()) });
-    behavior.inventory.onContent({ window_id: "first", input: Array.from({ length: 27 }, empty) });
-    behavior.onTick();
-    expect(packets.at(-1)!.name).toBe("item_stack_request");
-  });
-
-  it("recovers a named startup sell menu even when its title arrives after opening", () => {
+  it("closes a sell menu that answers only after a command, and accepts the next own /sell", () => {
     const { inventory, packets } = setup();
-    inventory.onContent({ window_id: "inventory", input: Array.from({ length: 36 }, (_, i) => i === 0 ? stack() : empty()) });
-    inventory.onOpen({ window_id: "first", window_type: "container", coordinates: { x: 10, y: 70, z: 20 } });
-    inventory.onContent({ window_id: "first", input: Array.from({ length: 27 }, empty) });
-    inventory.onBlockEntity({ coordinates: { x: 10, y: 70, z: 20 }, nbt: { value: { CustomName: { value: "§aItems verkaufen" } } } });
-    inventory.tick(Date.now());
-    expect(packets[0].name).toBe("item_stack_request");
-  });
-
-  it("does not take over a manually opened named sell GUI", () => {
-    const { inventory, packets } = setup(); inventory.interrupt(true);
     const coordinates = { x: 10, y: 70, z: 20 };
-    inventory.onBlockEntity({ coordinates, nbt: { value: { CustomName: { value: "Items verkaufen" } } } });
-    inventory.onOpen({ window_id: "first", window_type: "container", coordinates });
-    vi.advanceTimersByTime(10_000); inventory.tick(Date.now());
-    expect(inventory.blocked).toBe(true); expect(packets).toHaveLength(0);
-  });
-
-  it("times out rejected or unconfirmed transfers without repeating a stale click", () => {
-    const { inventory, packets } = setup(); open(inventory); inventory.tick(Date.now());
-    vi.advanceTimersByTime(2000); inventory.tick(Date.now());
-    expect(packets.map(p => p.name)).toEqual(["item_stack_request", "container_close"]);
-    expect(inventory.busy).toBe(false);
-    open(inventory); inventory.tick(Date.now());
-    inventory.onResponse({ responses: [{ request_id: packets.at(-1)!.params.requests[0].request_id, status: "error" }] });
-    inventory.tick(Date.now());
-    expect(inventory.busy).toBe(false);
-  });
-
-  it("continues selling other stacks when a tool/non-sellable slot is rejected", () => {
-    const { inventory, packets } = setup(); open(inventory, [stack(99), stack(101)]);
-    inventory.tick(Date.now());
-    inventory.onResponse({ responses: [{ request_id: -1, status: "error" }] });
-    inventory.tick(Date.now());
-    expect(packets[1].params.requests[0].actions[0].source.slot).toBe(1);
-    ack(inventory, -2, 1, 1); inventory.tick(Date.now());
-    expect(packets.at(-1)!.name).toBe("container_close");
+    const answer = () => {
+      inventory.onOpen({ window_id: "first", window_type: "container", coordinates });
+      inventory.onBlockEntity({ coordinates, nbt: { value: { CustomName: { value: "Items verkaufen" } } } });
+    };
+    inventory.request(Date.now()); inventory.interrupt(true); // command typed while /sell was pending
+    answer();
+    expect(packets.at(-1)!.name).toBe("container_close"); expect(inventory.busy).toBe(false);
+    vi.advanceTimersByTime(500);
+    inventory.request(Date.now()); answer();
+    expect(packets).toHaveLength(1); expect(inventory.busy).toBe(true);
   });
 
   it("checks held sneak for both supplied teleport success messages and again later", () => {
