@@ -22,6 +22,7 @@ import { accountLogger } from "../logging/logger.js";
 import { config as appConfig } from "../config/config.js";
 import type { Logger } from "pino";
 import { terminateSubprocess } from "../utils/terminateSubprocess.js";
+import { isPayName } from "./autoPay.js";
 import { ReconnectPolicy } from "./reconnectPolicy.js";
 
 const MANUAL_RESTART_DELAY_MS = 5_000;
@@ -222,14 +223,6 @@ export class MinecraftClient extends EventEmitter {
     await Promise.all([closed, ...this.pendingStops]);
   }
 
-  /** Restarts a running account for the given reason, shown in its console. */
-  recycle(reason: string): boolean {
-    if (this.status !== "ONLINE") return false;
-    this.emitConsole("WARNING", reason);
-    this.restart();
-    return true;
-  }
-
   restart(): void {
     this.manuallyStopped = false;
     this.reconnectPolicy.reset();
@@ -288,6 +281,15 @@ export class MinecraftClient extends EventEmitter {
     this.sendToBot({ type: "clean_spawner" });
     this.emitConsole("SYSTEM", "Clean spawner task dispatched");
     return true;
+  }
+
+  /** Daily payment at midnight, `delayMs` from now. An account that is offline skips the day. */
+  autoPay(delayMs: number): void {
+    const name = this.config.autoPayName?.trim() ?? "";
+    if (!this.config.autoPayEnabled || !isPayName(name)) return;
+    if (this.status === "ONLINE" && this.sendToBot({ type: "auto_pay", name, delay_ms: delayMs })) return;
+    // Accounts nobody started stay silent.
+    if (this.status !== "OFFLINE") this.emitConsole("WARNING", "Auto Pay: Account ist um 00:00 nicht online; heute wird nichts überwiesen");
   }
 
   private attemptConnect(reconnecting = false): void {

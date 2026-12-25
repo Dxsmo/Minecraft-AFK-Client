@@ -20,7 +20,7 @@ import { BehaviorState } from "./behaviors.js";
 import { BedrockConnectionProgress, bedrockLoginFailure } from "./connection.js";
 import { selectBedrockVersion, type BedrockVersionSelection } from "./version.js";
 import { discoverBedrockServer } from "./discovery.js";
-import { BedrockPacketRecovery, installBedrockFrameValidation, installBedrockInflate, installBedrockPacketFilter, type BedrockDecodeClient } from "./packetRecovery.js";
+import { BedrockPacketRecovery, installBedrockFrameValidation, installBedrockInflate, installBedrockPacketFilter, installTolerantItems, type BedrockDecodeClient } from "./packetRecovery.js";
 import { PacketTrace } from "./packetTrace.js";
 import { installBedrockNetworkNbtArrays } from "./networkNbt.js";
 
@@ -183,6 +183,13 @@ async function main(): Promise<void> {
     () => spawned,
     message => emit({ type: "warning", message }),
   );
+
+  const unreadableItems = new Set<number>();
+  installTolerantItems((client as unknown as BedrockDecodeClient).deserializer, (id, reason) => {
+    if (unreadableItems.has(id)) return; // Once per item type and connection.
+    unreadableItems.add(id);
+    emit({ type: "behavior_log", message: `Bedrock: Zusatzdaten von ${behavior.autoButton.itemName(id)} sind nicht lesbar (${reason}); das Item wird trotzdem normal verwendet` });
+  });
 
   // --- Lifecycle events ---
   const onSession = () => {
@@ -356,6 +363,9 @@ function handleCommand(
       break;
     case "clean_spawner":
       behavior.enqueueCleanSpawner();
+      break;
+    case "auto_pay":
+      behavior.startPayment(cmd.name, cmd.delay_ms);
       break;
     case "read_sell_multipliers":
       behavior.enqueueSellMultipliers();

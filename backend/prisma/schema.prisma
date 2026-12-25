@@ -189,6 +189,9 @@ model MinecraftAccount {
   // "INTERVAL": additionally one complete emptying every `spawnerIntervalMinutes`.
   spawnerMode                String       @default("ONCE")
   spawnerIntervalMinutes     Int          @default(15)
+  // Once a day at 00:00 (German time) the whole balance is paid to this player.
+  autoPayEnabled             Boolean      @default(false)
+  autoPayName                String       @default("")
   // Legacy columns retained for existing SQLite databases; scheduling is disabled.
   spawnerClearEnabled        Boolean      @default(false)
   spawnerClearTimes          String       @default("[]")

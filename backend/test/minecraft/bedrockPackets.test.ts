@@ -89,6 +89,36 @@ describe("Bedrock automation with the installed wire codec", () => {
     expect(closes().at(-1)).toMatchObject({ window_id: "none", server: false });
   });
 
+  it("closes a sell menu that refuses every transfer so that it is opened afresh", () => {
+    const { inventory, packets } = setup("1.26.51");
+    open(inventory);
+    const refuse = () => {
+      const menu = inventory.snapshot(() => "minecraft:bone");
+      inventory.clickMenu(menu.menuId, 27, "transfer");
+      const request = packets.at(-1)!.params.requests[0].request_id;
+      inventory.onResponse({ responses: [{ status: "error", request_id: request }] });
+    };
+    for (let i = 0; i < 12; i++) { refuse(); vi.advanceTimersByTime(400); }
+    expect(packets.filter(packet => packet.name === "container_close")).toHaveLength(0);
+    vi.advanceTimersByTime(400); refuse();
+    expect(packets.at(-1)).toMatchObject({ name: "container_close", params: { window_id: "first", server: false } });
+    expect(vi.mocked(process.stdout.write).mock.calls.filter(([line]) => String(line).includes("abgelehnt"))).toHaveLength(1);
+  });
+
+  it("pays through the Bedrock engine while commands and the held button wait", async () => {
+    const { sender, packets } = setup("1.26.51");
+    const behavior = new BehaviorState({ host: "localhost", port: 19132, username: "Bot", auth_type: "offline", cache_dir: "" }, sender);
+    behavior.inventory.onContent({ window_id: "inventory", input: Array.from({ length: 36 }, empty) });
+    const run = async (ms: number) => { for (let t = 0; t < ms; t += 50) { await vi.advanceTimersByTimeAsync(50); behavior.onTick(); await vi.advanceTimersByTimeAsync(0); } };
+    const commands = () => packets.filter(packet => packet.name === "command_request").map(packet => packet.params.command);
+    behavior.markSpawned(); await run(3000);
+    behavior.startPayment(".BuOG7527", 1000); await run(200);
+    behavior.enqueueChat("/home farm"); await run(1500);
+    expect(commands()).toEqual(["/bal"]);
+    behavior.onChat(null, "[HugoSMP] Dein Kontostand: $5.151.585,76"); await run(3000);
+    expect(commands()).toEqual(["/bal", "/pay .BuOG7527 5151585 confirm", "/pay .BuOG7527 5151585 confirm", "/home farm"]);
+  });
+
   it("tells the server's position corrections from a real teleport", () => {
     const at = (x: number, y = 70, z = 0) => ({ x, y, z });
     expect(isPositionCorrection(at(0), at(0.4))).toBe(true);

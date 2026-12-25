@@ -41,6 +41,8 @@ const publicAccountSelect = {
   spawnerMode: true,
   spawnerEnabled: true,
   spawnerIntervalMinutes: true,
+  autoPayEnabled: true,
+  autoPayName: true,
   homesJson: true,
   tpaNames: true,
   status: true,

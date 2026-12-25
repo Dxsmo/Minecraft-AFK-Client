@@ -89,6 +89,7 @@ export function startMineflayer(config: Config, emit: BotOutput, ended: (code: n
           case "check_crouch": behaviors.checkSneak(); break;
           case "chat": behaviors.enqueue("chat", cmd.text); break;
           case "clean_spawner": case "read_sell_multipliers": behaviors.enqueue(cmd.type); break;
+          case "auto_pay": behaviors.startPayment(cmd.name, cmd.delay_ms); break;
           case "query_homes": behaviors.enqueueQuiet("/homes"); break;
         }
       }

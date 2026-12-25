@@ -54,3 +54,8 @@ it("accepts only /sell as an automatic command, including configuration from sta
   }
   expect(updateAccountSchema.parse({ autoSellCommand: "/sell" })).toEqual({ autoSellCommand: "/sell" });
 });
+
+it("accepts Java and Bedrock names for Auto Pay and nothing that could change the command", () => {
+  for (const autoPayName of ["", "Desmo", ".BuOG7527", " Desmo "]) expect(updateAccountSchema.safeParse({ autoPayEnabled: true, autoPayName }).success).toBe(true);
+  for (const autoPayName of ["Desmo 1", "/op me", "a\nb", "x".repeat(33)]) expect(updateAccountSchema.safeParse({ autoPayName }).success).toBe(false);
+});

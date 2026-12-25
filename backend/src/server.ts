@@ -5,6 +5,7 @@ import { logger } from "./logging/logger.js";
 import { bootstrapAdmin } from "./auth/bootstrapAdmin.js";
 import { pruneExpiredSessions, clearAllSessions } from "./auth/session.js";
 import { clientManager } from "./minecraft/ClientManager.js";
+import { AutoPayScheduler } from "./minecraft/autoPay.js";
 import { disconnectDatabase } from "./database/prisma.js";
 import { pruneOldEarnings, purgeStoredPasswords } from "./accounts/service.js";
 import { loadBannedIps } from "./security/ipBans.js";
@@ -12,7 +13,7 @@ import { importSessionLogins, pruneLoginEvents } from "./security/loginEvents.js
 import { flushConsoleLogs } from "./logging/consoleLogService.js";
 import { flushSellEarnings } from "./minecraft/earningPersistence.js";
 import { initializeDatabase } from "./database/prisma.js";
-import { memoryGuard, systemMonitor } from "./system/instance.js";
+import { systemMonitor } from "./system/instance.js";
 
 const SESSION_PRUNE_INTERVAL_MS = 60 * 60 * 1000; // hourly
 
@@ -34,8 +35,9 @@ async function main() {
   await clientManager.loadAll();
 
   const app = await buildApp();
+  const autoPay = new AutoPayScheduler(delayMs => clientManager.autoPay(delayMs));
   systemMonitor.start();
-  memoryGuard.start();
+  autoPay.start();
 
   const pruneInterval = setInterval(() => {
     pruneOldEarnings().catch((err) => logger.error({ err }, "Failed to prune old earnings"));
@@ -53,7 +55,7 @@ async function main() {
     logger.info({ signal }, "Shutting down gracefully...");
     clearInterval(pruneInterval);
     systemMonitor.stop();
-    memoryGuard.stop();
+    autoPay.stop();
     await clientManager.shutdownAll();
     await app.close();
     await Promise.all([flushConsoleLogs(), flushSellEarnings()]);

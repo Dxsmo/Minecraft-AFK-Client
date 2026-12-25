@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import { createCipheriv, createHash } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { BedrockPacketRecovery, installBedrockFrameValidation, splitBedrockFrames } from "../../src/bedrock-bot/packetRecovery.js";
+import { BedrockPacketRecovery, installBedrockFrameValidation, installTolerantItems, splitBedrockFrames } from "../../src/bedrock-bot/packetRecovery.js";
 import { BotSender } from "../../src/bedrock-bot/send.js";
 import { BehaviorState } from "../../src/bedrock-bot/behaviors.js";
 
@@ -221,6 +221,25 @@ it("keeps manual commands working while automatic sales wait for inventory recov
   expect(sent.filter(packet => packet.name === "command_request").map(packet => packet.params.command)).toEqual(["/home farm", "/sell"]);
 });
 
+it.each(["1.26.40", "1.26.51"])("keeps the whole inventory when one item's extra data is unreadable in %s", version => {
+  const { client, inventory, serializer, warnings, errors } = setup(version);
+  const unreadable = vi.fn();
+  installTolerantItems(client.deserializer, unreadable);
+  const named = { ...stack(7), extra: { has_nbt: true, nbt: { version: 1, nbt: { type: "compound", name: "", value: {} } }, can_place_on: [], can_destroy: [] } };
+  const packet = serializer.createPacketBuffer({ name: "inventory_content", params: { window_id: "inventory",
+    input: [stack(5), named, stack(9), ...Array.from({ length: 33 }, emptyItem)], container: containerName, storage_item: emptyItem() } });
+  client.readPacket(packet);
+  const intact = inventory.snapshot(() => "minecraft:bone");
+  packet[packet.indexOf(Buffer.from([0xff, 0xff, 1, 0x0a, 0, 0, 0])) + 6] = 115;
+  client.readPacket(packet);
+  expect(unreadable).toHaveBeenCalledExactlyOnceWith(1, expect.stringContaining("Invalid tag"));
+  expect(inventory.snapshot(() => "minecraft:bone").slots).toEqual(intact.slots);
+  expect(intact.slots.map(slot => slot.slot)).toEqual([0, 1, 2]);
+  client.readPacket(invalidInventorySlot(serializer));
+  expect(inventory.snapshot(() => "minecraft:bone").slots).toHaveLength(3);
+  expect([errors, warnings]).toEqual([[], []]);
+});
+
 it("asks for the inventory again through /sell when it stays unreadable", async () => {
   const { client, serializer, behavior, sent } = setup("1.26.51");
   behavior.updateConfig({ autosell_enabled: true, autosell_interval_seconds: 1 });
@@ -251,7 +270,7 @@ it("rate-limits NBT warnings and still reports an inventory pause after a cosmet
   client.readPacket(invalidInventorySlot(serializer));
   expect(warnings).toHaveLength(2);
   expect(warnings[1]).toContain("AutoSell wartet auf vollständige Inventardaten");
-  vi.advanceTimersByTime(30_000);
+  vi.advanceTimersByTime(600_000);
   client.readPacket(invalidBlockNbt);
   expect(warnings).toHaveLength(3);
   expect(warnings[2]).toContain("verworfen insgesamt 102");

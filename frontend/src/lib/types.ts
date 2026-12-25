@@ -98,6 +98,9 @@ export interface MinecraftAccount {
   /** "ONCE": manual via the Clean-spawner button; "INTERVAL": also every spawnerIntervalMinutes. */
   spawnerMode: "ONCE" | "INTERVAL";
   spawnerIntervalMinutes: number;
+  /** Pays the whole balance to `autoPayName` once a day at 00:00 German time. */
+  autoPayEnabled: boolean;
+  autoPayName: string;
   /** Homes from the last "/homes" answer (quick buttons). */
   homes: string[];
   /** Player names for the TPA / TPAHERE quick buttons. */

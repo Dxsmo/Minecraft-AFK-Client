@@ -37,6 +37,8 @@ export function AccountSettingsPanel({
   const [spawnerEnabled, setSpawnerEnabled] = useState(account.spawnerEnabled ?? false);
   const [spawnerMode, setSpawnerMode] = useState<"ONCE" | "INTERVAL">(account.spawnerMode === "INTERVAL" ? "INTERVAL" : "ONCE");
   const [spawnerIntervalMinutes, setSpawnerIntervalMinutes] = useState(account.spawnerIntervalMinutes ?? 15);
+  const [autoPayEnabled, setAutoPayEnabled] = useState(account.autoPayEnabled ?? false);
+  const [autoPayName, setAutoPayName] = useState(account.autoPayName ?? "");
   const [assigned, setAssigned] = useState<Set<string>>(new Set(account.assignments.map((a) => a.userId)));
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -69,6 +71,8 @@ export function AccountSettingsPanel({
         spawnerEnabled,
         spawnerMode,
         spawnerIntervalMinutes,
+        autoPayEnabled,
+        autoPayName: autoPayName.trim(),
       });
       if (canManageAccess) {
         await api.put(`/minecraft/accounts/${account.id}/assignments`, { userIds: Array.from(assigned) });
@@ -111,6 +115,7 @@ export function AccountSettingsPanel({
     });
   }
 
+  const payNameValid = PAY_NAME.test(autoPayName.trim());
   const categories: { id: string; label: string; icon: CatIcon; meta?: string; on?: boolean }[] = [
     { id: "general", label: "General", icon: "user", meta: displayName.trim() || account.name },
     { id: "connection", label: "Connection", icon: "server", meta: `${serverHost}:${serverPort}` },
@@ -121,6 +126,7 @@ export function AccountSettingsPanel({
       on: crouchEnabled,
     },
     { id: "autosell", label: "Auto-sell", icon: "tag", on: autoSellEnabled },
+    { id: "autopay", label: "Auto Pay", icon: "coin", on: autoPayEnabled && payNameValid, meta: autoPayEnabled ? (payNameValid ? `an ${autoPayName.trim()}` : "Name fehlt") : "aus" },
     { id: "autobutton", label: "Auto button", icon: "activity", on: autoButton !== "OFF" },
     {
       id: "spawner",
@@ -310,6 +316,44 @@ export function AccountSettingsPanel({
               </>
             )}
 
+            {active.id === "autopay" && (
+              <>
+                <Toggle
+                  label="Auto Pay aktivieren"
+                  description="Überweist jeden Tag um 00:00 Uhr (deutsche Zeit) das gesamte Geld dieses Accounts. Auto-Sell, Spawner und Auto button pausieren dafür ein paar Sekunden. Ist der Account um 00:00 offline, wird der Tag ausgelassen."
+                  checked={autoPayEnabled}
+                  onChange={setAutoPayEnabled}
+                />
+                <div>
+                  <label className="label" htmlFor="auto-pay-name">Minecraft-Name des Empfängers</label>
+                  <input
+                    id="auto-pay-name"
+                    value={autoPayName}
+                    onChange={(e) => setAutoPayName(e.target.value)}
+                    placeholder="z. B. Desmo oder .BedrockName"
+                    maxLength={32}
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    className="input"
+                  />
+                  {autoPayName.trim() !== "" && !payNameValid ? (
+                    <p className="mt-1 text-xs" style={{ color: "var(--danger)" }}>Nur Buchstaben, Zahlen, _ und - (Bedrock-Namen mit Punkt davor), ohne Leerzeichen.</p>
+                  ) : autoPayEnabled && !payNameValid ? (
+                    <p className="mt-1 text-xs" style={{ color: "var(--text-subtle)" }}>Ohne Namen wird nichts überwiesen.</p>
+                  ) : null}
+                </div>
+                <div className="text-xs" style={{ color: "var(--text-subtle)" }}>
+                  <p className="mb-1">Ablauf in der Konsole:</p>
+                  <ol className="list-decimal space-y-0.5 pl-5 font-mono" style={{ color: "var(--text-muted)" }}>
+                    <li>/bal</li>
+                    <li>/pay {payNameValid ? autoPayName.trim() : "Name"} Summe confirm</li>
+                    <li>/pay {payNameValid ? autoPayName.trim() : "Name"} Summe confirm</li>
+                  </ol>
+                </div>
+              </>
+            )}
+
             {active.id === "spawner" && (
               <>
                 <Toggle label="Spawner-Entleerer aktivieren" checked={spawnerEnabled} onChange={setSpawnerEnabled} />
@@ -484,6 +528,7 @@ type CatIcon =
   | "server"
   | "activity"
   | "tag"
+  | "coin"
   | "users"
   | "cube";
 
@@ -530,6 +575,13 @@ function CatGlyph({ name }: { name: CatIcon }) {
           <line x1="7.5" y1="7.5" x2="7.5" y2="7.5" />
         </svg>
       );
+    case "coin":
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="12" r="9" />
+          <path d="M15 9a3.5 3.5 0 1 0 0 6" />
+        </svg>
+      );
     case "cube":
       return (
         <svg {...common}>
@@ -551,6 +603,8 @@ function CatGlyph({ name }: { name: CatIcon }) {
 }
 
 /** A label + control row, with an optional hint line below. */
+/** Java names plus Bedrock prefixes such as "."; the same rule as the backend. */
+const PAY_NAME = /^[A-Za-z0-9_.*-]{1,32}$/;
 const SPAWNER_INTERVAL_MAX_MINUTES = 24 * 60;
 const clampMinutes = (value: number) => Math.min(SPAWNER_INTERVAL_MAX_MINUTES, Math.max(1, Math.round(Number.isFinite(value) ? value : 15)));
 /** "15 min", "2 h", "2 h 30 min". */

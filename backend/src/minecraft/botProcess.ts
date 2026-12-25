@@ -3,8 +3,6 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { EventEmitter } from "node:events";
 import { PassThrough, Writable } from "node:stream";
-import os from "node:os";
-import { writeFile } from "node:fs/promises";
 import { reserveStartup } from "./startupGate.js";
 
 export type BotProcess = BotProcessController;
@@ -65,7 +63,6 @@ class BotProcessController extends EventEmitter {
     try {
       const child = this.child = spawnBotProcess(this.edition);
       child.stdout.pipe(this.stdout, { end: false }); child.stderr.pipe(this.stderr, { end: false });
-      deprioritize(child.pid);
       // Watch the output only until this account no longer blocks the next start.
       let tail = "";
       const watch = (chunk: Buffer) => {
@@ -101,25 +98,13 @@ class BotProcessController extends EventEmitter {
   }
 }
 
-/** Accounts share what the website leaves over: under full load the login and
- * the dashboard still answer, and if memory runs out the system ends one
- * account (it reconnects by itself) instead of the backend. */
-function deprioritize(pid: number | undefined): void {
-  if (!pid) return;
-  try { os.setPriority(pid, 10); } catch { /* Not permitted on this host. */ }
-  if (process.platform === "linux") writeFile(`/proc/${pid}/oom_score_adj`, "500").catch(() => {});
-}
-
-/** Upper bound for a bot's JavaScript memory; a healthy one needs well below 200 MB. */
-const BOT_HEAP_LIMIT = "--max-old-space-size=512";
-
 /** Native RakNet failures and Java protocol errors are isolated per account.
  * Launch the matching source entry in development and compiled JS in Docker. */
 function spawnBotProcess(edition: "JAVA" | "BEDROCK"): ChildProcessWithoutNullStreams {
   const development = import.meta.url.endsWith(".ts");
   const engine = edition === "BEDROCK" ? "bedrock-bot" : "mineflayer-bot";
   const entry = fileURLToPath(new URL(`../${engine}/index.${development ? "ts" : "js"}`, import.meta.url));
-  const args = [BOT_HEAP_LIMIT, ...(development ? ["--import", createRequire(import.meta.url).resolve("tsx/esm"), entry] : [entry])];
+  const args = development ? ["--import", createRequire(import.meta.url).resolve("tsx/esm"), entry] : [entry];
   return spawn(process.execPath, args, { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, DEBUG: "" } });
 }
 

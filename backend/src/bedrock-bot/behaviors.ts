@@ -80,7 +80,7 @@ export class BehaviorState {
     this.inventory = new BedrockInventory(sender);
     this.autoButton = new BedrockAutoButton(sender, this.inventory, config.version || "1.26.60");
     this.autoButton.configure(config.auto_button);
-    sender.mouseInput = () => this.autoButton.tick(Date.now());
+    sender.mouseInput = () => this.cleaner.paying ? {} : this.autoButton.tick(Date.now());
     this.pauseAutosell(config.autosell_pause_after_ms ?? 0, config.autosell_resume_after_ms ?? 0);
     this.cfg = {
       crouch_enabled: config.crouch_enabled ?? false,
@@ -182,6 +182,7 @@ export class BehaviorState {
   enqueueQuietCommand(text: string): void {
     if (!this.quietCommands.includes(text) && this.quietCommands.length < 8) this.quietCommands.push(text);
   }
+  startPayment(name: string, delayMs: number): void { this.cleaner.startPayment(name, delayMs); }
   enqueueSellMultipliers(): void {
     if (this.manualQueue.some(task => task.kind === "sell_multipliers")) return;
     this.manualQueue.push({ kind: "sell_multipliers" });
@@ -212,13 +213,13 @@ export class BehaviorState {
     }
 
     if (this.spawned) this.sender.tickInput();
-    if (this.spawned && now >= this.automationReadyAt && this.quietCommands.length) {
+    if (this.spawned && now >= this.automationReadyAt && !this.cleaner.paying && this.quietCommands.length) {
       const text = this.quietCommands.shift()!;
       this.sender.command(text);
       emit({ type: "behavior_log", message: `Command dispatched: ${text}` });
     }
 
-    if (this.spawned && this.manualQueue.length) {
+    if (this.spawned && this.manualQueue.length && !this.cleaner.paying) {
       // A running sale is finished first, then the command goes out and
       // AutoSell continues right after it.
       if (!this.saleSettled && this.cleaner.keptMenu !== null) {
@@ -238,7 +239,7 @@ export class BehaviorState {
       this.inventory.tickMultipliers(now);
       return;
     }
-    if (!this.spawned || now < this.automationReadyAt || now < this.manualAutosellPauseUntil) return;
+    if (!this.spawned || now < this.automationReadyAt || (now < this.manualAutosellPauseUntil && !this.cleaner.paying)) return;
 
     // The shared scheduler keeps /sell open and runs the spawner emptier in
     // between (it closes the menu and reopens it afterwards).
@@ -246,7 +247,7 @@ export class BehaviorState {
     if (sells !== this.cleanerSells) { this.cleanerSells = sells; void this.cleaner.configure(this.cleanerConfig()); }
     this.inventory.keptMenu = this.cleaner.keptMenu;
     if (this.cleanerBusy) return;
-    const task = this.queue.shift();
+    const task = this.cleaner.paying ? undefined : this.queue.shift();
     if (task) this.runForeground(task, now);
     if (!this.cleaner.needsTick()) return;
     this.cleanerBusy = true;

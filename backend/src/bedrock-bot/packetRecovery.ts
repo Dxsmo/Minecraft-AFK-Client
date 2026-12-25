@@ -53,6 +53,41 @@ export function installBedrockInflate(): void {
     options?.chunkSize === 512_000 ? { ...options, chunkSize: Math.min(512_000, Math.max(16_384, data.length * 6)) } : options);
 }
 
+type Reader = (buffer: Buffer, offset: number) => { value: any; size: number };
+
+/**
+ * bedrock-protocol ignores the length in front of an item's extra data (name,
+ * lore, components). One item it cannot read then shifts everything behind it
+ * and the whole inventory is lost, so AutoSell waits forever. With the length
+ * such an item only loses its extra data; id, count and stack id stay usable.
+ */
+export function installTolerantItems(deserializer: unknown, onUnreadable: (networkId: number, reason: string) => void): void {
+  const ctx = (deserializer as { proto: { readCtx: Record<string, Reader> & { ShieldItemID?: number } } }).proto.readCtx;
+  if (!ctx.ItemV4 || !ctx.ItemExtraDataWithoutBlockingTick) return;
+  const strict = String(ctx.ItemV4);
+  // Only the known layout: ... block_runtime_id, then the length-prefixed extra data.
+  if (!/block_runtime_id, extra \}/.test(strict)) return;
+  ctx.ItemV4 = (buffer, offset) => {
+    const start = offset;
+    const read = (type: string) => { const result = ctx[type](buffer, offset); offset += result.size; return result.value; };
+    const network_id = read("li16"), count = read("lu16"), metadata = read("varint"), has_stack_id = read("bool");
+    const stack_id = has_stack_id ? read("zigzag32") : undefined, block_runtime_id = read("varint"), length = read("varint") as number;
+    let extra: unknown;
+    if (length > 0) {
+      const end = offset + length;
+      if (end > buffer.length) throw new Error(`Item ${network_id}: extra data is longer than the packet`);
+      const type = network_id === ctx.ShieldItemID ? "ItemExtraDataWithBlockingTick" : "ItemExtraDataWithoutBlockingTick";
+      try { extra = ctx[type](buffer.subarray(offset, end), 0).value; }
+      catch (error) {
+        extra = { has_nbt: false, nbt: undefined, can_place_on: [], can_destroy: [], blocking_tick: 0n };
+        onUnreadable(network_id, error instanceof Error ? error.message : String(error));
+      }
+      offset = end;
+    }
+    return { value: { network_id, count, metadata, has_stack_id, stack_id, block_runtime_id, extra }, size: offset - start };
+  };
+}
+
 export type BedrockDecodeClient = {
   options: { version: string; protocolVersion?: number };
   deserializer: { parsePacketBuffer(packet: Buffer): unknown };
@@ -187,7 +222,7 @@ export class BedrockPacketRecovery {
     if (error.packetName === "block_entity_data") this.inventory.clearMenuTitles();
     this.skipped++;
     const lastWarning = inventoryError ? this.lastInventoryWarningAt : this.lastWarningAt;
-    if (Date.now() - lastWarning >= 30_000) {
+    if (Date.now() - lastWarning >= 600_000) {
       if (inventoryError) this.lastInventoryWarningAt = Date.now();
       else this.lastWarningAt = Date.now();
       this.warn(`Bedrock: ungültiges NBT-Paket verworfen; Verbindung wird weiter verarbeitet; ${error.message}; verworfen insgesamt ${this.skipped}${inventoryError ? "; AutoSell wartet auf vollständige Inventardaten" : ""}`);

@@ -1,7 +1,8 @@
 import { isBlockedAfkCommand, AFK_BLOCK_MESSAGE } from "../minecraft/slashCommands.js";
 import { matchText, readMultiplier, tooltipText } from "../minecraft/sellMultipliers.js";
 import { getSpawnerType, SPAWNER_INTERVAL_MAX_MINUTES, SPAWNER_TYPES } from "../minecraft/spawners.js";
-import { ChatBudget } from "../minecraft/chatBudget.js";
+import { ChatBudget, MANUAL_CHAT_LIMIT } from "../minecraft/chatBudget.js";
+import { parseBalance } from "../minecraft/autoPay.js";
 
 export type BehaviorConfig = { crouch_enabled?: boolean; auto_button?: "off" | "left" | "right"; autosell_enabled?: boolean;
   /** The /sell menu stays open: items are shifted in continuously and its sell button is clicked every interval. */
@@ -56,6 +57,15 @@ const KEEP_SETTLE_MS = 1000;
 export const COMMAND_RESUME_MS = 500;
 /** Without AutoSell a menu opened by a command is left alone this long. */
 export const COMMAND_PAUSE_MS = 5000;
+/** Auto Pay: a payout of the last sale gets this long to arrive before /bal. */
+const PAY_SETTLE_MS = 750;
+/** Preparing (teleport, open menus) may take this long before the day is skipped. */
+const PAY_START_LIMIT_MS = 60_000;
+const PAY_BALANCE_TIMEOUT_MS = 15_000;
+/** Between the two /pay commands and after the last one. */
+const PAY_GAP_MS = 1000;
+type Payment = { name: string; startAt: number; deadline: number; step: "prepare" | "ask" | "balance" | "pay"; next: number;
+  amount: string | null; sent: number; resumeSpawner: "manual" | "interval" | null };
 type KeepShift = { itemId: string; count: number; at: number };
 type Keep = { requested: number; menu: string | null; opened: number; layout: Set<number> | null; button: string | null;
   nextClick: number; lastClick: number; shifts: Map<number, KeepShift>; settling: number | null };
@@ -96,6 +106,8 @@ export class AutomationBehaviors {
   private keepAnnounced = false;
   /** Since when the inventory could not be read (null = readable). */
   private unreadableSince: number | null = null;
+  /** The daily Auto Pay; everything else waits while it runs. */
+  private payment: Payment | null = null;
   private keepLogs = new Map<string, number>();
   /** False when the gateway records chat into a budget it shares with us. */
   private readonly ownBudget: boolean;
@@ -177,6 +189,7 @@ export class AutomationBehaviors {
 
   onChat(sender: string | null, message: string): void {
     if (sender && sender.toLowerCase() !== "hugosmp") return;
+    if (this.payment?.step === "balance" && this.payment.amount === null) this.payment.amount = parseBalance(plain(message));
     if (teleportSuccess(message)) { this.scheduleSneak(); this.nextSneak = 0; }
     if (/^(?:\[HugoSMP\]\s*)?Du kannst dies nicht tun, weil dein Inventar gerade gespeichert oder geladen wird[.!]?$/i.test(plain(message))) {
       this.resetTasks(); this.inventoryBlockedUntil = this.clock() + 2000;
@@ -196,18 +209,20 @@ export class AutomationBehaviors {
   needsTick(): boolean {
     if (!this.online) return false;
     const now = this.clock();
-    return !!this.commands.length || !!this.quietCommands.length || !!this.foreground || !!this.spawner || this.spawnerInterval
+    return !!this.payment || !!this.commands.length || !!this.quietCommands.length || !!this.foreground || !!this.spawner || this.spawnerInterval
       || (!!this.cfg.crouch_enabled && (now >= this.nextSneak || (this.sneakChecks[0] ?? Infinity) <= now))
       || !!this.cfg.autosell_enabled;
   }
 
-  get hasForegroundWork(): boolean { return this.commands.length > 0 || this.foreground !== null || this.spawner !== null; }
+  /** Auto Pay is running: no other command, menu or click may interfere. */
+  get paying(): boolean { return this.payment !== null; }
+  get hasForegroundWork(): boolean { return this.payment !== null || this.commands.length > 0 || this.foreground !== null || this.spawner !== null; }
   get ownsInteraction(): boolean { return this.hasForegroundWork || this.clock() < this.manualUntil; }
   /** A manual command/menu takes over; a running spawner run is dropped. */
   cancelForeground(): void { this.commands.length = 0; this.resetTasks(); }
 
   dispose(): void {
-    this.online = false; this.resetTasks(); this.commands.length = 0; this.quietCommands.length = 0; this.sneakChecks.length = 0;
+    this.online = false; this.resetTasks(); this.payment = null; this.commands.length = 0; this.quietCommands.length = 0; this.sneakChecks.length = 0;
   }
 
   async tick(): Promise<void> {
@@ -219,6 +234,7 @@ export class AutomationBehaviors {
       catch { this.nextSneak = now + 1000; } // Checks are intentionally silent.
 
     }
+    if (this.payment) { await this.tickPayment(this.payment, now); return; }
     if (this.quietCommands.length && now >= this.readyAt && this.creditReady(now)) {
       // Sent alongside whatever runs (an open spawner menu stays open).
       const text = this.quietCommands.shift()!;
@@ -326,6 +342,68 @@ export class AutomationBehaviors {
     keep.settling = now + KEEP_SETTLE_MS;
     try { await this.game.click(keep.menu, buttonSlot, "left"); } catch { return true; }
     return false;
+  }
+
+  // --- Auto Pay --------------------------------------------------------------
+
+  /** Asks for the balance in `delayMs` and pays all of it to `name`. */
+  startPayment(name: string, delayMs = 0): void {
+    if (this.payment) return;
+    const startAt = this.clock() + Math.max(0, delayMs);
+    this.payment = { name, startAt, deadline: startAt + PAY_START_LIMIT_MS, step: "prepare", next: 0, amount: null, sent: 0, resumeSpawner: null };
+  }
+
+  /** Everything paused for the payment continues where it left off. */
+  private endPayment(payment: Payment, message: string, type: "warning" | "behavior_log" = "warning"): void {
+    if (this.payment !== payment) return;
+    this.payment = null;
+    this.emit({ type, message: `Auto Pay: ${message}` });
+    const now = this.clock();
+    this.nextKeepOpen = Math.max(this.readyAt, now + COMMAND_RESUME_MS);
+    if (payment.resumeSpawner === "interval") this.nextIntervalAt = now;
+    else if (payment.resumeSpawner === "manual") this.enqueue("clean_spawner");
+  }
+
+  private async tickPayment(payment: Payment, now: number): Promise<void> {
+    if (now < payment.next) return;
+    if (payment.step === "balance") {
+      if (payment.amount === null) {
+        if (now >= payment.deadline) this.endPayment(payment, "keine Antwort auf /bal erhalten; heute wird nichts überwiesen");
+        return;
+      }
+      if (payment.amount === "unreadable") { this.endPayment(payment, "Kontostand hat ein unbekanntes Format; heute wird nichts überwiesen"); return; }
+      if (payment.amount === "0") { this.endPayment(payment, "Kontostand ist 0; nichts zu überweisen", "behavior_log"); return; }
+      payment.step = "pay";
+    }
+    if (payment.step === "pay" && payment.sent === 2) {
+      this.endPayment(payment, `/pay an ${payment.name} über ${payment.amount} zweimal gesendet`, "behavior_log");
+      return;
+    }
+    if (payment.step !== "pay" && now >= payment.deadline) {
+      this.endPayment(payment, "Account war um 00:00 nicht bereit; heute wird nichts überwiesen");
+      return;
+    }
+    if (payment.step === "prepare") {
+      if (now < this.readyAt || now < this.inventoryBlockedUntil) return;
+      if (this.foreground) { await this.tickForeground(now); return; }
+      if (this.spawner) { payment.resumeSpawner = this.spawner.manual ? "manual" : "interval"; await this.stopSpawner(); return; }
+      if (!await this.settleSale()) return;
+      this.keep = null;
+      const inventory = await this.game.inventory().catch(() => null);
+      if (inventory?.containerSlots.length) await this.game.close(inventory.menuId).catch(() => {});
+      payment.step = "ask";
+      payment.next = Math.max(payment.startAt, this.clock() + PAY_SETTLE_MS);
+      return;
+    }
+    // Paused selling leaves plenty of room; this only guards against a spam kick.
+    if (!this.chatBudget.allows(MANUAL_CHAT_LIMIT)) return;
+    const text = payment.step === "ask" ? "/bal" : `/pay ${payment.name} ${payment.amount} confirm`;
+    // Set first: the answer can arrive before the send call returns.
+    if (payment.step === "ask") { payment.step = "balance"; payment.deadline = now + PAY_BALANCE_TIMEOUT_MS; }
+    else { payment.sent++; payment.next = now + PAY_GAP_MS; }
+    try { await this.dispatch(text); }
+    catch (error) { this.endPayment(payment, `${text} konnte nicht gesendet werden: ${error instanceof Error ? error.message : String(error)}`); return; }
+    this.emit({ type: "behavior_log", message: `Command dispatched: ${text}` });
   }
 
   private async tickForeground(now: number): Promise<void> {

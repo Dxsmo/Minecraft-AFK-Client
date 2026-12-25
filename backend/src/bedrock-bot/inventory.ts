@@ -14,6 +14,8 @@ const positionKey = (position: unknown): string | null => {
   return p && [p.x, p.y, p.z].every(Number.isFinite) ? `${p.x},${p.y},${p.z}` : null;
 };
 const sellTitle = (title: string) => ["items verkaufen", "sell"].includes(title.replace(/§./g, "").trim().toLowerCase());
+/** Only refusals for this long: close the sell menu; the scheduler opens it again. */
+const REFUSED_REOPEN_MS = 5_000;
 const playerWindow = (id: WindowId) => id === 0 || id === "inventory";
 const multiplierTitle = (title: string | null) => tooltipText(title).replace(/\s/g, "").toLowerCase() === "sellmulti";
 
@@ -46,6 +48,9 @@ export class BedrockInventory {
   private cancelledSellUntil = 0;
   private titles = new Map<string, string>();
   private lastFailureAt = -Infinity;
+  /** Transfers refused in a row without a single success, and since when. */
+  private refused = 0;
+  private refusedSince = 0;
   private needsFullPlayerContent = false;
   private hotbarSlot = 0;
   private multiplierScan: { deadline: number; windowId: WindowId | null } | null = null;
@@ -244,9 +249,10 @@ export class BedrockInventory {
       if (response.status !== "ok") {
         // A sell menu can refuse tools/non-sellable items; the scheduler tries again.
         this.pending.delete(pending.id);
-        this.logFailure("Server hat einen Item-Transfer abgelehnt");
+        this.onRefused(pending);
         continue;
       }
+      this.refused = 0;
       for (const container of response.containers ?? []) {
         const kind = typeof container.slot_type === "string" ? container.slot_type : container.slot_type.container_id;
         const items = ["inventory", "hotbar", "hotbar_and_inventory"].includes(kind) ? this.player
@@ -389,10 +395,18 @@ export class BedrockInventory {
     this.container = null; this.requestedAt = null; this.pending.clear();
   }
 
-  private logFailure(reason: string): void {
-    if (Date.now() - this.lastFailureAt >= 30_000) {
-      this.lastFailureAt = Date.now();
-      emit({ type: "behavior_log", message: `Bedrock AutoSell: ${reason}; versuche es weiter` });
+  /** Geyser refuses a transfer when its view of the menu differs from ours
+   * (stack ids, an item left on the cursor) and sends everything again. If
+   * nothing gets through at all, only a freshly opened menu starts clean. */
+  private onRefused(pending: Pending): void {
+    const now = Date.now();
+    if (!this.refused++) this.refusedSince = now;
+    if (now - this.lastFailureAt >= 600_000) {
+      this.lastFailureAt = now;
+      emit({ type: "behavior_log", message: `Bedrock AutoSell: Server hat einen Item-Transfer abgelehnt (Item ${pending.item.network_id}, Anzahl ${pending.item.count}, Stack-ID ${pending.item.stack_id}, Slot ${pending.source} → ${pending.destination}); versuche es weiter` });
     }
+    if (this.refused < 10 || now - this.refusedSince < REFUSED_REOPEN_MS) return;
+    this.refused = 0;
+    if (this.container) this.close();
   }
 }

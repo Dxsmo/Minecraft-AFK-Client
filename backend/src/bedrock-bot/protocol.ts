@@ -67,6 +67,8 @@ export type Command =
   | ({ type: "configure" } & BehaviorConfig)
   | { type: "clean_spawner" }
   | { type: "read_sell_multipliers" }
+  /** /bal, then "/pay <name> <whole balance> confirm" twice; the first command goes out after delay_ms. */
+  | { type: "auto_pay"; name: string; delay_ms: number }
   /** Sends "/homes" without closing open menus (e.g. a 24/7 spawner GUI). */
   | { type: "query_homes" }
   | { type: "check_crouch" }

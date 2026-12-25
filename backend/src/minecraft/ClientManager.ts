@@ -39,6 +39,8 @@ function toRuntimeConfig(account: MinecraftAccount): ClientRuntimeConfig {
     spawnerEnabled: account.spawnerEnabled,
     spawnerMode: account.spawnerMode === "INTERVAL" ? "INTERVAL" : "ONCE",
     spawnerIntervalMinutes: account.spawnerIntervalMinutes,
+    autoPayEnabled: account.autoPayEnabled,
+    autoPayName: account.autoPayName,
     homes: parseNameList(account.homesJson),
   };
 }
@@ -251,6 +253,14 @@ export class ClientManager {
     const client = this.clients.get(accountId);
     if (!client) return false;
     return client.cleanSpawner();
+  }
+
+  /** Starts the daily payment of every account that has Auto Pay switched on. */
+  autoPay(delayMs: number): void {
+    for (const client of this.clients.values()) {
+      try { client.autoPay(delayMs); }
+      catch (err) { logger.error({ err }, "Auto Pay could not be started"); }
+    }
   }
 
   /** Gracefully disconnects every client, e.g. during process shutdown. */
