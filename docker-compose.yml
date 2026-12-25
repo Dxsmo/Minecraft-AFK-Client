@@ -1,3 +1,11 @@
+# Docker keeps container output forever by default, which slowly fills the SD
+# card. Three files of 10 MB per container are plenty for troubleshooting.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   backend:
     build:
@@ -5,6 +13,7 @@ services:
       dockerfile: Dockerfile
     container_name: afk-backend
     restart: unless-stopped
+    logging: *logging
     env_file:
       - .env
     environment:
@@ -36,6 +45,7 @@ services:
       dockerfile: Dockerfile
     container_name: afk-web
     restart: unless-stopped
+    logging: *logging
     depends_on:
       backend:
         condition: service_healthy
@@ -62,6 +72,7 @@ services:
     image: cloudflare/cloudflared:latest
     container_name: afk-tunnel
     restart: unless-stopped
+    logging: *logging
     profiles:
       - tunnel
     command: tunnel --no-autoupdate run --token ${TUNNEL_TOKEN:-}

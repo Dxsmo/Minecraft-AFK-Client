@@ -8,6 +8,7 @@ import { startPhysicsWatchdog } from "./physicsWatchdog.js";
 import { selectJavaVersion } from "../minecraft/versions.js";
 import { microsoftClientOptions } from "../minecraft/microsoftClient.js";
 import { onPositionChange } from "./positionChanges.js";
+import { cacheVersionData, installFastSplitter, installPacketFilter, startEntitySweep } from "./packetFilter.js";
 import { chatText } from "./chatText.js";
 
 export interface MineflayerSession { bot: Bot; command(command: Command): void; stop(): void }
@@ -30,7 +31,11 @@ export function startMineflayer(config: Config, emit: BotOutput, ended: (code: n
         user_code: data.user_code ?? data.userCode, expires_in: data.expires_in ?? data.expiresIn ?? 900 });
     },
   };
+  cacheVersionData();
   const bot = mineflayer.createBot(options as unknown as BotOptions);
+  installFastSplitter(bot);
+  installPacketFilter(bot);
+  const stopEntitySweep = startEntitySweep(bot);
   const gateway = new MineflayerGateway(bot);
   // Mineflayer applies login/respawn data first and then emits "game";
   // repair the world height there, before any chunk column is created.
@@ -58,7 +63,7 @@ export function startMineflayer(config: Config, emit: BotOutput, ended: (code: n
   };
   const finish = (code: number, event?: Record<string, unknown>) => {
     if (closed) return;
-    closed = true; clearInterval(timer); stopPhysicsWatchdog(); commands.length = 0; behaviors.dispose(); gateway.dispose();
+    closed = true; clearInterval(timer); stopPhysicsWatchdog(); stopEntitySweep(); commands.length = 0; behaviors.dispose(); gateway.dispose();
     if (event) emit(event);
     try { bot.end("AFK client stopped"); } finally { ended(code); }
   };

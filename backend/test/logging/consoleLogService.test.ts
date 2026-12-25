@@ -58,4 +58,11 @@ describe("console history", () => {
     expect(await getConsoleLogs(id, 10_000)).toHaveLength(2000);
     expect(await getConsoleLogs(other)).toEqual([expect.objectContaining({ message: "other account" })]);
   });
+
+  it("shows a line at once although it is written with the next batch", async () => {
+    const id = await account();
+    const saved = persistConsoleLog(id, "CHAT", "just now");
+    expect(await getConsoleLogs(id)).toEqual([expect.objectContaining({ message: "just now" })]);
+    await saved;
+  });
 });

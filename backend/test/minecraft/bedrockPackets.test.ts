@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BotSender } from "../../src/bedrock-bot/send.js";
+import { BotSender, isPositionCorrection } from "../../src/bedrock-bot/send.js";
 import { BehaviorState } from "../../src/bedrock-bot/behaviors.js";
 import { BedrockInventory, type BedrockItem } from "../../src/bedrock-bot/inventory.js";
 import { BedrockAutoButton, decodeMouseSubchunk } from "../../src/bedrock-bot/autoButton.js";
@@ -66,6 +66,35 @@ describe("Bedrock automation with the installed wire codec", () => {
     inventory.clickMenu(current.menuId, 0, "left");
     // A normal left click takes the whole stack (the spawner plugin moves it to the inventory).
     expect(packets.at(-1)!.params.requests[0].actions[0]).toMatchObject({ type_id: "take", count: 64, destination: { slot_type: { container_id: "cursor" } } });
+  });
+
+  it("confirms a menu the server closed, and only that one", () => {
+    const { inventory, packets } = setup("1.26.51");
+    const closes = () => packets.filter(packet => packet.name === "container_close").map(packet => packet.params);
+    open(inventory);
+    // The echo of an old window is not ours to answer.
+    inventory.onClose({ window_id: "inventory", server: true });
+    expect(closes()).toEqual([]);
+    inventory.onClose({ window_id: "first", server: true });
+    expect(closes()).toEqual([expect.objectContaining({ window_id: "first", window_type: "container", server: false })]);
+    expect(inventory.busy).toBe(false);
+    // Our own close comes back twice: neither copy is answered again.
+    open(inventory); inventory.closeMenu(inventory.snapshot(() => "minecraft:stone").menuId);
+    const sent = closes().length;
+    inventory.onClose({ window_id: "first", server: false });
+    inventory.onClose({ window_id: "first", server: true });
+    expect(closes()).toHaveLength(sent);
+    // A menu Geyser still holds back is released without a real window.
+    inventory.releaseHeldMenus();
+    expect(closes().at(-1)).toMatchObject({ window_id: "none", server: false });
+  });
+
+  it("tells the server's position corrections from a real teleport", () => {
+    const at = (x: number, y = 70, z = 0) => ({ x, y, z });
+    expect(isPositionCorrection(at(0), at(0.4))).toBe(true);
+    expect(isPositionCorrection(at(0), at(0, 69.2))).toBe(true);
+    expect(isPositionCorrection(at(0), at(5))).toBe(false);
+    expect(isPositionCorrection(undefined, at(0))).toBe(false);
   });
 
   it("drops a stack from the player inventory while a spawner menu is open", () => {

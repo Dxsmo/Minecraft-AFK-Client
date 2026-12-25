@@ -221,6 +221,15 @@ it("keeps manual commands working while automatic sales wait for inventory recov
   expect(sent.filter(packet => packet.name === "command_request").map(packet => packet.params.command)).toEqual(["/home farm", "/sell"]);
 });
 
+it("asks for the inventory again through /sell when it stays unreadable", async () => {
+  const { client, serializer, behavior, sent } = setup("1.26.51");
+  behavior.updateConfig({ autosell_enabled: true, autosell_interval_seconds: 1 });
+  behavior.markSpawned();
+  client.readPacket(invalidInventorySlot(serializer));
+  for (let i = 0; i < 30; i++) { await vi.advanceTimersByTimeAsync(1_000); behavior.onTick(); await vi.advanceTimersByTimeAsync(0); }
+  expect(sent.filter(packet => packet.name === "command_request")[0]?.params.command).toBe("/sell");
+});
+
 it("does not discard a malformed item registry even after spawn", () => {
   const { client, serializer, errors, warnings } = setup("1.26.51");
   const packet = serializer.createPacketBuffer({ name: "item_registry", params: { itemstates: [{

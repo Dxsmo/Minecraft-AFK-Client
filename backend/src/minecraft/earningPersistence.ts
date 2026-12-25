@@ -16,7 +16,7 @@ const earnings = createBufferedWriter<Prisma.SellEarningCreateManyInput>(async r
       where: { id, OR: [{ lastSellAt: null }, { lastSellAt: { lte: at } }] }, data: { lastSellAt: at },
     })),
   ]);
-});
+}, 500, 1000);
 
 export const flushSellEarnings = () => earnings.flush();
 export const persistSellEarning = (minecraftAccountId: string, amount: number, createdAt: Date): Promise<void> =>

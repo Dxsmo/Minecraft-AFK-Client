@@ -44,6 +44,15 @@ export function installBedrockFrameValidation(): void {
   Framer.getPackets = splitBedrockFrames;
 }
 
+/** bedrock-protocol reserves 512 kB to unpack every batch, however small. At
+ * dozens of batches per second that keeps the garbage collector busy. */
+export function installBedrockInflate(): void {
+  const zlib = require("node:zlib") as { inflateRawSync(data: Buffer, options?: { chunkSize?: number }): Buffer };
+  const inflate = zlib.inflateRawSync;
+  zlib.inflateRawSync = (data, options) => inflate(data,
+    options?.chunkSize === 512_000 ? { ...options, chunkSize: Math.min(512_000, Math.max(16_384, data.length * 6)) } : options);
+}
+
 export type BedrockDecodeClient = {
   options: { version: string; protocolVersion?: number };
   deserializer: { parsePacketBuffer(packet: Buffer): unknown };
@@ -88,6 +97,45 @@ const usedPackets = new Set([
   "item_stack_response", "mob_equipment", "subchunk", "level_chunk", "update_block", "update_subchunk_blocks",
   "add_entity", "add_player", "move_entity", "move_entity_delta", "remove_entity", "set_entity_data", "text", "level_event",
 ]);
+
+/** Of these only the entry about the bot itself is read. */
+const ownEntityPackets = new Set(["set_entity_data", "mob_equipment"]);
+
+/**
+ * Drops packets the bot never reads before they are decoded. Sounds, particles
+ * and other entities' data are most of the traffic at a farm, and a newer
+ * server's unknown packets cannot fail to decode when nobody decodes them.
+ */
+export function installBedrockPacketFilter(
+  client: { options: { version: string }; readPacket(packet: Buffer): void },
+  localEntityId: () => bigint | null,
+  onSkipped: (name: string) => void,
+): void {
+  const names = minecraftData(`bedrock_${client.options.version}`).protocol.types.mcpe_packet[1].find(field => field.name === "name")!.type[1].mappings;
+  const read = client.readPacket.bind(client);
+  client.readPacket = packet => {
+    let name: string | undefined;
+    try {
+      const header = unsignedVarint(packet, 0);
+      name = names[header.value & 0x3ff];
+      if (!name || !usedPackets.has(name)) { onSkipped(name ?? "unbekannt"); return; }
+      const own = localEntityId();
+      if (own !== null && ownEntityPackets.has(name) && unsignedVarint64(packet, header.size) !== own) { onSkipped(name); return; }
+    } catch { /* Malformed packets keep their normal error handling. */ }
+    read(packet);
+  };
+}
+
+function unsignedVarint64(buffer: Buffer, offset: number): bigint {
+  let value = 0n;
+  for (let index = 0; index < 10; index++) {
+    const byte = buffer[offset + index];
+    if (byte === undefined) break;
+    value |= BigInt(byte & 0x7f) << BigInt(7 * index);
+    if ((byte & 0x80) === 0) return value;
+  }
+  throw new Error("Bedrock: invalid entity id VarInt");
+}
 
 /** Keep the original strict decoder. Only a complete, identified game packet
  * with an Invalid-tag NBT error may be discarded after the player has spawned. */

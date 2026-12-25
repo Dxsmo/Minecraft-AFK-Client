@@ -14,6 +14,9 @@ export const prisma = new PrismaClient({
  * Configure this before startup cleanup and before any clients can emit logs. */
 export async function initializeDatabase(): Promise<void> {
   await prisma.$queryRawUnsafe("PRAGMA journal_mode=WAL");
+  // Safe with WAL (a power cut can only lose the last moments, never corrupt
+  // the file) and spares the SD card a full sync for every transaction.
+  await prisma.$queryRawUnsafe("PRAGMA synchronous=NORMAL");
 }
 
 export async function disconnectDatabase(): Promise<void> {

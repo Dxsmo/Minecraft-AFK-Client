@@ -12,7 +12,7 @@ import { importSessionLogins, pruneLoginEvents } from "./security/loginEvents.js
 import { flushConsoleLogs } from "./logging/consoleLogService.js";
 import { flushSellEarnings } from "./minecraft/earningPersistence.js";
 import { initializeDatabase } from "./database/prisma.js";
-import { systemMonitor } from "./system/instance.js";
+import { memoryGuard, systemMonitor } from "./system/instance.js";
 
 const SESSION_PRUNE_INTERVAL_MS = 60 * 60 * 1000; // hourly
 
@@ -35,6 +35,7 @@ async function main() {
 
   const app = await buildApp();
   systemMonitor.start();
+  memoryGuard.start();
 
   const pruneInterval = setInterval(() => {
     pruneOldEarnings().catch((err) => logger.error({ err }, "Failed to prune old earnings"));
@@ -52,6 +53,7 @@ async function main() {
     logger.info({ signal }, "Shutting down gracefully...");
     clearInterval(pruneInterval);
     systemMonitor.stop();
+    memoryGuard.stop();
     await clientManager.shutdownAll();
     await app.close();
     await Promise.all([flushConsoleLogs(), flushSellEarnings()]);

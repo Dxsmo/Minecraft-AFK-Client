@@ -3,7 +3,8 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { EventEmitter } from "node:events";
 import { PassThrough, Writable } from "node:stream";
-import readline from "node:readline";
+import os from "node:os";
+import { writeFile } from "node:fs/promises";
 import { reserveStartup } from "./startupGate.js";
 
 export type BotProcess = BotProcessController;
@@ -64,11 +65,18 @@ class BotProcessController extends EventEmitter {
     try {
       const child = this.child = spawnBotProcess(this.edition);
       child.stdout.pipe(this.stdout, { end: false }); child.stderr.pipe(this.stderr, { end: false });
-      const lines = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
-      lines.on("line", line => { try { if (["spawn", "msa_code"].includes(JSON.parse(line).type)) release(); } catch { /* Ignore external logs. */ } });
+      deprioritize(child.pid);
+      // Watch the output only until this account no longer blocks the next start.
+      let tail = "";
+      const watch = (chunk: Buffer) => {
+        tail += chunk.toString();
+        if (!/"type":"(?:spawn|msa_code)"/.test(tail)) { tail = tail.slice(-64); return; }
+        child.stdout.off("data", watch); release();
+      };
+      child.stdout.on("data", watch);
       child.stdin.on("error", error => { if (!this.finished) this.stdin.emit("error", error); });
       child.once("error", error => { release(); this.emit("error", error); });
-      child.once("close", (code, signal) => { release(); lines.close(); this.finish(code, signal); });
+      child.once("close", (code, signal) => { release(); this.finish(code, signal); });
       this.flush();
     } catch (error) { release(); throw error; }
   }
@@ -93,13 +101,25 @@ class BotProcessController extends EventEmitter {
   }
 }
 
+/** Accounts share what the website leaves over: under full load the login and
+ * the dashboard still answer, and if memory runs out the system ends one
+ * account (it reconnects by itself) instead of the backend. */
+function deprioritize(pid: number | undefined): void {
+  if (!pid) return;
+  try { os.setPriority(pid, 10); } catch { /* Not permitted on this host. */ }
+  if (process.platform === "linux") writeFile(`/proc/${pid}/oom_score_adj`, "500").catch(() => {});
+}
+
+/** Upper bound for a bot's JavaScript memory; a healthy one needs well below 200 MB. */
+const BOT_HEAP_LIMIT = "--max-old-space-size=512";
+
 /** Native RakNet failures and Java protocol errors are isolated per account.
  * Launch the matching source entry in development and compiled JS in Docker. */
 function spawnBotProcess(edition: "JAVA" | "BEDROCK"): ChildProcessWithoutNullStreams {
   const development = import.meta.url.endsWith(".ts");
   const engine = edition === "BEDROCK" ? "bedrock-bot" : "mineflayer-bot";
   const entry = fileURLToPath(new URL(`../${engine}/index.${development ? "ts" : "js"}`, import.meta.url));
-  const args = development ? ["--import", createRequire(import.meta.url).resolve("tsx/esm"), entry] : [entry];
+  const args = [BOT_HEAP_LIMIT, ...(development ? ["--import", createRequire(import.meta.url).resolve("tsx/esm"), entry] : [entry])];
   return spawn(process.execPath, args, { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, DEBUG: "" } });
 }
 

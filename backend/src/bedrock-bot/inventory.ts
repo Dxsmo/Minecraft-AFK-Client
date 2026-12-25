@@ -50,7 +50,8 @@ export class BedrockInventory {
   private hotbarSlot = 0;
   private multiplierScan: { deadline: number; windowId: WindowId | null } | null = null;
   private menuGeneration = 0;
-  private foregroundRequest: { id: number; menu: string; slot: number; item: BedrockItem } | null = null;
+  private foregroundRequest: { id: number; menu: string; slot: number; item: BedrockItem; sentAt: number } | null = null;
+  private labels = new WeakMap<BedrockItem, { displayName: string; tooltipLines: string[] }>();
   /** The /sell menu AutoSell keeps open (snapshot menu id). */
   keptMenu: string | null = null;
   constructor(private sender: BotSender) {}
@@ -144,8 +145,11 @@ export class BedrockInventory {
     }
   }
 
-  onClose(packet: { window_id: WindowId }): void {
+  onClose(packet: { window_id: WindowId; server?: boolean }): void {
     if (this.container?.id !== packet.window_id) return;
+    // Like the vanilla client: confirm a close the server started. Geyser holds
+    // back every later menu until this answer arrives.
+    if (packet.server) this.sender.packet("container_close", { window_id: this.container.id, window_type: this.container.type, server: false });
     if (this.multiplierScan?.windowId === packet.window_id) this.cancelMultiplierScan();
     this.container = null; this.requestedAt = null; this.pending.clear();
     this.foregroundRequest = null;
@@ -277,14 +281,25 @@ export class BedrockInventory {
     const slots: GameInventory["slots"] = [];
     const append = (items: BedrockItem[], start: number) => items.forEach((item, slot) => {
       if (!present(item)) return;
-      const tooltip = multiplierTooltip(item);
-      slots.push({ slot: start + slot, itemId: itemName(item.network_id), count: item.count ?? 0,
-        displayName: tooltipText(tooltip.name), tooltipLines: tooltip.lore.map(tooltipText) });
+      // Read every tick while a menu is open; items are replaced, never edited.
+      let label = this.labels.get(item);
+      if (!label) {
+        const tooltip = multiplierTooltip(item);
+        label = { displayName: tooltipText(tooltip.name), tooltipLines: tooltip.lore.map(tooltipText) };
+        this.labels.set(item, label);
+      }
+      slots.push({ slot: start + slot, itemId: itemName(item.network_id), count: item.count ?? 0, ...label });
     });
     append(menu?.items ?? [], 0); append(this.player ?? [], size);
     return { menuId: this.menuIdentity(), title: menu?.title ?? "", slots,
       containerSlots: Array.from({ length: size }, (_, i) => i),
       playerSlots: Array.from({ length: this.player?.length ?? 0 }, (_, i) => size + i) };
+  }
+
+  /** The server opened no menu for us although it should have: tell it that
+   * nothing is open here, which makes Geyser open whatever it still holds back. */
+  releaseHeldMenus(): void {
+    if (!this.container) this.sender.packet("container_close", { window_id: "none", window_type: "none", server: false });
   }
 
   closeMenu(id: string): void {
@@ -309,7 +324,7 @@ export class BedrockInventory {
       this.transferToMenu(menu.items, index, item);
       return;
     }
-    if (this.foregroundRequest) throw new Error("Vorherige Inventaraktion noch nicht bestätigt");
+    if (this.foregroundRequest && Date.now() - this.foregroundRequest.sentAt < 2_000) throw new Error("Vorherige Inventaraktion noch nicht bestätigt");
     if (fromPlayer && action !== "drop") throw new Error("Nur Droppen aus dem Spielerinventar wird unterstützt");
     const count = Math.min(255, item.count!);
     if (this.sender.authoritativeInventory) {
@@ -318,7 +333,7 @@ export class BedrockInventory {
       const source = { slot_type: { container_id: fromPlayer ? "hotbar_and_inventory" : "container" }, slot: index, stack_id: item.stack_id };
       const operation = action === "drop" ? { type_id: "drop", count, source, randomly: false }
         : { type_id: "take", count, source, destination: { slot_type: { container_id: "cursor" }, slot: 0, stack_id: 0 } };
-      this.foregroundRequest = { id: request, menu: id, slot, item: { ...item } };
+      this.foregroundRequest = { id: request, menu: id, slot, item: { ...item }, sentAt: Date.now() };
       if (!this.sender.packet("item_stack_request", { requests: [{ request_id: request, actions: [operation], custom_names: [], cause: "chat_public" }] })) {
         this.foregroundRequest = null; throw new Error("Inventaraktion konnte nicht gesendet werden");
       }

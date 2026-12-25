@@ -16,6 +16,11 @@ const ZERO_UUID = "00000000-0000-0000-0000-000000000000";
 export type PlayerView = { position: { x: number; y: number; z: number }; direction: { x: number; y: number; z: number } };
 export type InputFrame = { flags?: Record<string, boolean>; transaction?: object; blockActions?: object[]; sent?: () => void };
 
+/** The server puts a pushed or floating player back again and again; more than a block is a real move. */
+export function isPositionCorrection(before: PlayerView["position"] | undefined, after: PlayerView["position"] | undefined): boolean {
+  return !!before && !!after && Math.hypot(after.x - before.x, after.y - before.y, after.z - before.z) <= 1;
+}
+
 function warn(message: string): void {
   emit({ type: "warning", message } satisfies OutEvent);
 }

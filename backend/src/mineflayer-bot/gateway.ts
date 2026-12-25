@@ -38,6 +38,8 @@ function rayBox(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3): number | null {
  * instance so a delayed task can never click a replacement menu. */
 export class MineflayerGateway implements GameGateway {
   private windows = new WeakMap<Window, string>();
+  /** Decoded names and lore per item: menus are read every tick, items rarely change. */
+  private labels = new WeakMap<object, Pick<GameSlot, "displayName" | "tooltipLines">>();
   private generation = 0;
   private cfg: BehaviorConfig = {};
   private buttonBusy = false;
@@ -63,10 +65,13 @@ export class MineflayerGateway implements GameGateway {
     const slots: GameSlot[] = [];
     window.slots.forEach((item, slot) => {
       if (!item || item.count <= 0) return;
-      const lore = item.customLore;
-      slots.push({ slot, itemId: `minecraft:${item.name}`, count: item.count,
-        displayName: text(item.customName) || item.displayName,
-        tooltipLines: (Array.isArray(lore) ? lore : lore ? [lore] : []).map(text) });
+      let label = this.labels.get(item);
+      if (!label) {
+        const lore = item.customLore;
+        label = { displayName: text(item.customName) || item.displayName, tooltipLines: (Array.isArray(lore) ? lore : lore ? [lore] : []).map(text) };
+        this.labels.set(item, label);
+      }
+      slots.push({ slot, itemId: `minecraft:${item.name}`, count: item.count, ...label });
     });
     return { menuId: this.identity(window), title: text(window.title),
       containerSlots: container ? Array.from({ length: window.inventoryStart }, (_, i) => i) : [],

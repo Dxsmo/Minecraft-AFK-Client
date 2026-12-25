@@ -222,6 +222,14 @@ export class MinecraftClient extends EventEmitter {
     await Promise.all([closed, ...this.pendingStops]);
   }
 
+  /** Restarts a running account for the given reason, shown in its console. */
+  recycle(reason: string): boolean {
+    if (this.status !== "ONLINE") return false;
+    this.emitConsole("WARNING", reason);
+    this.restart();
+    return true;
+  }
+
   restart(): void {
     this.manuallyStopped = false;
     this.reconnectPolicy.reset();

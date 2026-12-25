@@ -19,6 +19,8 @@ export interface GameGateway {
   inventory(): Promise<GameInventory>;
   click(menu: string, slot: number, action: "transfer" | "drop" | "left"): Promise<void>;
   close(menu: string): Promise<void>;
+  /** Asks a proxy that still waits for an earlier close to open its held-back menu (Bedrock). */
+  releaseHeldMenus?(): Promise<void>;
   /** Right-click the nearest reachable spawner that is not in `skip` (or
    * `prefer` when it is reachable) and return its position key "x,y,z", or
    * null when none was clicked. `releaseSneak` briefly lifts held sneak for
@@ -46,6 +48,8 @@ const KEEP_CHECK_MS = 400;
 const KEEP_RECORD_MS = 2000;
 /** A full menu is sold right away, but never faster than this. */
 const KEEP_FULL_CLICK_MS = 250;
+/** An inventory that stays unreadable this long is requested again. */
+const KEEP_UNREADABLE_MS = 15_000;
 /** A command waits at most this long for the running sale to finish. */
 const KEEP_SETTLE_MS = 1000;
 /** AutoSell continues this soon after a command (teleports reset it themselves). */
@@ -90,6 +94,8 @@ export class AutomationBehaviors {
   private keep: Keep | null = null;
   private nextKeepOpen = 0;
   private keepAnnounced = false;
+  /** Since when the inventory could not be read (null = readable). */
+  private unreadableSince: number | null = null;
   private keepLogs = new Map<string, number>();
   /** False when the gateway records chat into a budget it shares with us. */
   private readonly ownBudget: boolean;
@@ -588,7 +594,14 @@ export class AutomationBehaviors {
   private async tickKeep(now: number): Promise<void> {
     const generation = this.generation;
     let inventory: GameInventory;
-    try { inventory = await this.game.inventory(); } catch { return; } // Still synchronizing.
+    try { inventory = await this.game.inventory(); this.unreadableSince = null; }
+    catch (error) {
+      // Still synchronizing. If that lasts, opening /sell makes the server send everything again.
+      this.unreadableSince ??= now;
+      if (now - this.unreadableSince < KEEP_UNREADABLE_MS) return;
+      this.keepLog(`AutoSell: Inventar ist nicht lesbar (${error instanceof Error ? error.message : String(error)}); fordere es über /sell neu an`, "warning", 600_000);
+      inventory = { menuId: "", title: "", containerSlots: [], playerSlots: [], slots: [] };
+    }
     if (generation !== this.generation || !this.cfg.autosell_enabled) return;
     now = this.clock();
     let keep = this.keep;
@@ -602,7 +615,8 @@ export class AutomationBehaviors {
       if (keep) {
         if (now - keep.requested < 10_000) return;
         this.keep = null; this.nextKeepOpen = now + 5000;
-        this.keepLog("AutoSell: Verkaufsmenü hat nicht rechtzeitig geantwortet; versuche es weiter", "warning", 30_000);
+        this.keepLog("AutoSell: Verkaufsmenü hat nicht rechtzeitig geantwortet; versuche es weiter", "warning", 600_000);
+        await this.game.releaseHeldMenus?.();
         return;
       }
       if (now < this.nextKeepOpen) return;
@@ -646,7 +660,7 @@ export class AutomationBehaviors {
         if (now - keep.opened < 1000) return;
         // Not the sell menu (e.g. a chest opened by a command): shift nothing into it.
         this.keep = null; this.nextKeepOpen = now + 5000;
-        this.keepLog("AutoSell: Im geöffneten Menü liegt in Reihe 4, Slot 9 kein Verkaufen-Button; Menü geschlossen, versuche es weiter", "warning", 600_000);
+        this.keepLog(`AutoSell: Im geöffneten Menü liegt in Reihe 4, Slot 9 kein Verkaufen-Button; Menü geschlossen, versuche es weiter (Titel ${JSON.stringify(plain(inventory.title).slice(0, 60))}, ${inventory.containerSlots.length} Slots, belegt: ${top.slice(0, 12).map(slot => `${slot.slot}=${slot.itemId.replace(/^minecraft:/, "")}`).join(", ") || "nichts"})`, "warning", 600_000);
         await this.game.close(menu).catch(() => {});
         return;
       }

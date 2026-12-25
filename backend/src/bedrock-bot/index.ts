@@ -15,12 +15,12 @@ import readline from "node:readline";
 import { createClient } from "bedrock-protocol";
 
 import { emit, type Command, type Config } from "./protocol.js";
-import { BotSender } from "./send.js";
+import { BotSender, isPositionCorrection } from "./send.js";
 import { BehaviorState } from "./behaviors.js";
 import { BedrockConnectionProgress, bedrockLoginFailure } from "./connection.js";
 import { selectBedrockVersion, type BedrockVersionSelection } from "./version.js";
 import { discoverBedrockServer } from "./discovery.js";
-import { BedrockPacketRecovery, installBedrockFrameValidation, type BedrockDecodeClient } from "./packetRecovery.js";
+import { BedrockPacketRecovery, installBedrockFrameValidation, installBedrockInflate, installBedrockPacketFilter, type BedrockDecodeClient } from "./packetRecovery.js";
 import { PacketTrace } from "./packetTrace.js";
 import { installBedrockNetworkNbtArrays } from "./networkNbt.js";
 
@@ -92,6 +92,7 @@ async function main(): Promise<void> {
     emit({ type: "behavior_log", message: "Bedrock: Server discovered; authenticating Microsoft/Xbox session" });
     installBedrockNetworkNbtArrays();
     installBedrockFrameValidation();
+    installBedrockInflate();
     client = createClient({
       host: config.host,
       port: config.port || 19132,
@@ -146,6 +147,7 @@ async function main(): Promise<void> {
     if (original) target[method] = (name: string, params: object) => { const result = original(name, params); trace.onSent(name); return result; };
   }
   const sender = new BotSender(client as never, config.username);
+  installBedrockPacketFilter(client as never, () => sender.localEntityId, name => trace.onReceived(name));
   const behavior = new BehaviorState({ ...config, version: selected?.version ?? config.version }, sender);
 
   // Connect watchdog: if we never spawn, exit so Node can reschedule.
@@ -281,8 +283,11 @@ async function main(): Promise<void> {
       const id = toBigIntOrNull(p.runtime_id);
       const teleport = p.mode === "teleport" || p.mode === 2;
       if (id != null && id === localRuntimeEntityId) {
+        const before = sender.playerView?.position;
         sender.updatePosition(p.position, p.pitch, p.yaw, teleport);
-        if (teleport) behavior.markTeleported();
+        // The server corrects a pushed or floating player again and again. Only
+        // a real move ends menus and restarts automation.
+        if (teleport && !isPositionCorrection(before, sender.playerView?.position)) behavior.markTeleported();
       }
     } catch {
       /* ignore malformed movement packet */
