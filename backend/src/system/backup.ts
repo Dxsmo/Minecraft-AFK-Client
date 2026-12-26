@@ -6,7 +6,7 @@ import { wallClock } from "../minecraft/autoPay.js";
 
 const CHECK_EVERY_MS = 10 * 60_000;
 const RETRY_AFTER_MS = 60 * 60_000;
-/** 04:30 German time: far away from Auto Pay at midnight and hardly anyone is online. */
+/** 04:30 German time: hardly anyone is online. */
 const DUE_AT_MS = (4 * 60 + 30) * 60_000;
 const DAY_MS = 86_400_000;
 const NAME = /^afk-backup-\d{8}-\d{6}\.tar\.gz$/;

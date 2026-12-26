@@ -1,28 +1,31 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AUTO_PAY_LEAD_MS, AutoPayScheduler, nextMidnight, parseBalance } from "../../src/minecraft/autoPay.js";
+import { AUTO_PAY_LEAD_MS, AutoPayScheduler, parseBalance, parsePayTimes, payTimeAt } from "../../src/minecraft/autoPay.js";
 import { AutomationBehaviors, KEEP_SELL_BUTTON_SLOT, type GameGateway, type GameInventory, type GameSlot } from "../../src/minecraft/behaviors.js";
 
 describe("Auto Pay time and amount", () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it("finds 00:00 German time in winter, summer and on both clock changes", () => {
-    const next = (iso: string) => new Date(nextMidnight(Date.parse(iso))).toISOString();
-    expect(next("2026-12-25T21:21:00Z")).toBe("2026-12-25T23:00:00.000Z");
-    expect(next("2026-12-25T23:00:00Z")).toBe("2026-12-26T23:00:00.000Z");
-    expect(next("2026-07-01T12:00:00Z")).toBe("2026-07-01T22:00:00.000Z");
-    expect(next("2027-03-27T23:30:00Z")).toBe("2027-03-28T22:00:00.000Z"); // 23-hour day
-    expect(next("2026-10-24T22:30:00Z")).toBe("2026-10-25T23:00:00.000Z"); // 25-hour day
+  it("knows the German time in winter and summer and never counts an hour twice", () => {
+    const time = (iso: string) => payTimeAt(Date.parse(iso));
+    expect(time("2026-12-25T23:00:00Z")).toBe("00:00");
+    expect(time("2026-07-01T22:00:00Z")).toBe("00:00");
+    expect(time("2026-12-26T11:45:00Z")).toBe("12:45");
+    expect(time("2027-03-28T01:00:00Z")).toBe("03:00"); // 02:00 to 02:59 does not exist
+    expect(time("2026-10-25T00:30:00Z")).toBe("02:30");
+    expect(time("2026-10-25T01:30:00Z")).toBeNull(); // 02:30 for the second time
+    expect(time("2026-10-25T23:00:00Z")).toBe("00:00");
+    expect(parsePayTimes("00:00,12:30,24:00,x,")).toEqual(["00:00", "12:30"]);
   });
 
-  it("runs once per day shortly before midnight and skips a day it woke up too late for", () => {
-    vi.setSystemTime(Date.parse("2026-12-25T21:21:00Z"));
-    const runs: Array<[string, number]> = [];
-    const scheduler = new AutoPayScheduler(delay => runs.push([new Date().toISOString(), delay]));
+  it("runs once per time shortly before it and skips a time it woke up too late for", () => {
+    vi.setSystemTime(Date.parse("2026-12-25T21:21:30Z"));
+    const runs: Array<[string, string, number]> = [];
+    const scheduler = new AutoPayScheduler((time, delay) => { if (["00:00", "12:30"].includes(time)) runs.push([time, new Date().toISOString(), delay]); });
     scheduler.start();
-    vi.advanceTimersByTime(2 * 86_400_000);
-    expect(runs).toEqual([["2026-12-25T22:59:57.000Z", AUTO_PAY_LEAD_MS], ["2026-12-26T22:59:57.000Z", AUTO_PAY_LEAD_MS]]);
-    vi.setSystemTime(Date.parse("2026-12-28T00:30:00Z")); // jumped over midnight
+    vi.advanceTimersByTime(86_400_000);
+    expect(runs).toEqual([["00:00", "2026-12-25T22:59:57.000Z", AUTO_PAY_LEAD_MS], ["12:30", "2026-12-26T11:29:57.000Z", AUTO_PAY_LEAD_MS]]);
+    vi.setSystemTime(Date.parse("2026-12-26T23:00:30Z")); // jumped over midnight
     vi.advanceTimersByTime(3_600_000);
     expect(runs).toHaveLength(2);
     scheduler.stop();

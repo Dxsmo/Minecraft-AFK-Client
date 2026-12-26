@@ -39,6 +39,7 @@ export function AccountSettingsPanel({
   const [spawnerIntervalMinutes, setSpawnerIntervalMinutes] = useState(account.spawnerIntervalMinutes ?? 15);
   const [autoPayEnabled, setAutoPayEnabled] = useState(account.autoPayEnabled ?? false);
   const [autoPayName, setAutoPayName] = useState(account.autoPayName ?? "");
+  const [autoPayTimes, setAutoPayTimes] = useState<string[]>(account.autoPayTimes ?? ["00:00"]);
   const [paying, setPaying] = useState(false);
   const [payMessage, setPayMessage] = useState<string | null>(null);
   const [assigned, setAssigned] = useState<Set<string>>(new Set(account.assignments.map((a) => a.userId)));
@@ -54,6 +55,9 @@ export function AccountSettingsPanel({
   const [versionMessage, setVersionMessage] = useState<string | null>(null);
 
   async function saveSettings() {
+    // Stored the same way by the server.
+    const payTimes = [...new Set(autoPayTimes)].sort();
+    setAutoPayTimes(payTimes);
     setSaving(true);
     setError(null);
     setMessage(null);
@@ -75,6 +79,7 @@ export function AccountSettingsPanel({
         spawnerIntervalMinutes,
         autoPayEnabled,
         autoPayName: autoPayName.trim(),
+        autoPayTimes: payTimes,
       });
       if (canManageAccess) {
         await api.put(`/minecraft/accounts/${account.id}/assignments`, { userIds: Array.from(assigned) });
@@ -143,7 +148,7 @@ export function AccountSettingsPanel({
       on: crouchEnabled,
     },
     { id: "autosell", label: "Auto-sell", icon: "tag", on: autoSellEnabled },
-    { id: "autopay", label: "Auto Pay", icon: "coin", on: autoPayEnabled && payNameValid, meta: autoPayEnabled ? (payNameValid ? `to ${autoPayName.trim()}` : "Name missing") : "off" },
+    { id: "autopay", label: "Auto Pay", icon: "coin", on: autoPayEnabled && payNameValid, meta: autoPayEnabled ? (payNameValid ? `${autoPayTimes.length > 1 ? `${autoPayTimes.length} times` : autoPayTimes[0]} to ${autoPayName.trim()}` : "Name missing") : "off" },
     { id: "autobutton", label: "Auto button", icon: "activity", on: autoButton !== "OFF" },
     {
       id: "spawner",
@@ -337,7 +342,7 @@ export function AccountSettingsPanel({
               <>
                 <Toggle
                   label="Enable Auto Pay"
-                  description="Pays all the money of this account every day at 00:00 (German time). Auto-sell, spawner and auto button pause for a few seconds. If the account is offline at 00:00, the day is skipped."
+                  description="Pays all the money of this account every day at the times below. Auto-sell, spawner and auto button pause for a few seconds. If the account is offline at that time, it is skipped."
                   checked={autoPayEnabled}
                   onChange={setAutoPayEnabled}
                 />
@@ -360,6 +365,7 @@ export function AccountSettingsPanel({
                     <p className="mt-1 text-xs" style={{ color: "var(--text-subtle)" }}>Nothing is paid without a name.</p>
                   ) : null}
                 </div>
+                <PayTimes times={autoPayTimes} onChange={setAutoPayTimes} />
                 <div className="text-xs" style={{ color: "var(--text-subtle)" }}>
                   <p className="mb-1">What happens:</p>
                   <ol className="list-decimal space-y-0.5 pl-5" style={{ color: "var(--text-muted)" }}>
@@ -636,6 +642,38 @@ const clampMinutes = (value: number) => Math.min(SPAWNER_INTERVAL_MAX_MINUTES, M
 function formatMinutes(minutes: number): string {
   const h = Math.floor(minutes / 60), m = minutes % 60;
   return h ? (m ? `${h} h ${m} min` : `${h} h`) : `${m} min`;
+}
+
+const MAX_PAY_TIMES = 12;
+const numbers = (count: number) => Array.from({ length: count }, (_, value) => String(value).padStart(2, "0"));
+const HOURS = numbers(24), MINUTES = numbers(60);
+/** One or more times of the day at which Auto Pay runs. Own 24-hour fields, because the browser's time field may show AM/PM. */
+function PayTimes({ times, onChange }: { times: string[]; onChange: (times: string[]) => void }) {
+  const set = (index: number, time: string) => onChange(times.map((entry, at) => at === index ? time : entry));
+  function add() {
+    onChange([...times, ["12", "18", "06", ...HOURS].map(hour => `${hour}:00`).find(time => !times.includes(time))!]);
+  }
+  return (
+    <fieldset>
+      <legend className="label">Pay every day at (German time)</legend>
+      <div className="pay-times">
+        {times.map((time, index) => (
+          <span key={index} className="pay-time">
+            <select value={time.slice(0, 2)} aria-label={`Time ${index + 1}, hour`} onChange={event => set(index, event.target.value + time.slice(2))}>
+              {HOURS.map(hour => <option key={hour}>{hour}</option>)}
+            </select>
+            :
+            <select value={time.slice(3)} aria-label={`Time ${index + 1}, minute`} onChange={event => set(index, time.slice(0, 3) + event.target.value)}>
+              {MINUTES.map(minute => <option key={minute}>{minute}</option>)}
+            </select>
+            {times.length > 1 && <button type="button" className="pay-time-remove" aria-label={`Remove ${time}`} title="Remove"
+              onClick={() => onChange(times.filter((_, at) => at !== index))}>×</button>}
+          </span>
+        ))}
+        {times.length < MAX_PAY_TIMES && <button type="button" className="btn btn-secondary" onClick={add}>+ Add time</button>}
+      </div>
+    </fieldset>
+  );
 }
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {

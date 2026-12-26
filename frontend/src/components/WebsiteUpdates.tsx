@@ -57,8 +57,9 @@ export function WebsiteUpdatesDialog({ updates }: { updates: Updates }) {
       {updates.loading && !announcement && <p role="status">Loading updates…</p>}
       {updates.error && <div className="updates-error" role="alert"><p>{updates.error}</p><button type="button" className="btn btn-ghost btn-sm" onClick={updates.retry}>Try again</button></div>}
       {announcement && <>
-        <div className="updates-release"><span className="updates-release-dot" aria-hidden="true" />Account update <time dateTime={announcement.date}>{new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(announcement.date))}</time></div>
+        <div className="updates-release"><span className="updates-release-dot" aria-hidden="true" />Website update <time dateTime={announcement.date}>{new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(announcement.date))}</time></div>
         <ol className="updates-list">{announcement.items.map(item => <li key={item.title} className="updates-feature">
+          {item.image && <a href={item.image.src} target="_blank" rel="noreferrer" title="Open the picture"><img {...item.image} className="updates-image" loading="lazy" /></a>}
           <div><h3>{item.title}</h3><p>{item.description}</p>{item.hint && <p className="updates-hint">{item.hint}</p>}</div>
         </li>)}</ol>
       </>}

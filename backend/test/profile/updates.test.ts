@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { access } from "node:fs/promises";
 import { buildApp } from "../../src/app.js";
+import { websiteUpdate } from "../../src/profile/updates.js";
 import { prisma } from "../../src/database/prisma.js";
 import { createSession } from "../../src/auth/session.js";
 import { config } from "../../src/config/config.js";
@@ -25,13 +27,17 @@ beforeEach(async () => {
 afterAll(async () => { await app?.close(); });
 
 describe("explicit website announcements", () => {
+  it("ships every picture it names", async () => {
+    for (const { image } of websiteUpdate.items) await access(new URL(`../../../frontend/public${image.src}`, import.meta.url));
+  });
+
   it("starts unread for every user, and reading status never acknowledges the announcement", async () => {
     for (const index of [0, 1]) {
       const response = await get(index);
       expect(response.statusCode).toBe(200);
       expect(response.headers["cache-control"]).toBe("private, no-store");
       expect(response.json().unread).toBe(true);
-      expect(response.json().announcement.items).toHaveLength(3);
+      expect(response.json().announcement.items).toHaveLength(5);
       expect((await get(index)).json().unread).toBe(true);
       expect((await prisma.user.findUniqueOrThrow({ where: { id: users[index].id } })).lastSeenWebsiteUpdate).toBeNull();
     }

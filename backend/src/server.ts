@@ -35,7 +35,7 @@ async function main() {
   await clientManager.loadAll();
 
   const app = await buildApp();
-  const autoPay = new AutoPayScheduler(delayMs => clientManager.autoPay(delayMs));
+  const autoPay = new AutoPayScheduler((time, delayMs) => clientManager.autoPay(time, delayMs));
   systemMonitor.start();
   backups.start();
   autoPay.start();

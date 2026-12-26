@@ -8,7 +8,7 @@ export interface WebsiteUpdateResponse {
     date: string;
     title: string;
     introduction: string;
-    items: Array<{ title: string; description: string; hint: string }>;
+    items: Array<{ title: string; description: string; hint: string; image?: { src: string; alt: string; width: number; height: number } }>;
   };
 }
 

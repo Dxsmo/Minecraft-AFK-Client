@@ -3,14 +3,16 @@ import type { CreateAccountInput, UpdateAccountInput } from "./schemas.js";
 import type { SessionContext } from "../auth/session.js";
 import { parseSpawnerActions } from "../minecraft/spawners.js";
 import { parseNameList } from "../minecraft/quickActions.js";
+import { parsePayTimes } from "../minecraft/autoPay.js";
 import { dashboardAccounts } from "./visibility.js";
 import { applyAccountOrder, getAccountOrder, updatePreferences } from "../profile/service.js";
 
 /** Decode the remaining JSON settings for API clients. */
-function present<T extends { id: string; image: { revision: string } | null; spawnerActions: string; homesJson: string; tpaNames: string }>(account: T) {
-  const { image, spawnerActions, homesJson, tpaNames, ...rest } = account;
+function present<T extends { id: string; image: { revision: string } | null; spawnerActions: string; homesJson: string; tpaNames: string; autoPayTimes: string }>(account: T) {
+  const { image, spawnerActions, homesJson, tpaNames, autoPayTimes, ...rest } = account;
   return { ...rest, imageUrl: image ? `/api/minecraft/accounts/${account.id}/image?v=${image.revision}` : null,
     spawnerActions: parseSpawnerActions(spawnerActions),
+    autoPayTimes: parsePayTimes(autoPayTimes),
     homes: parseNameList(homesJson, "home"), tpaNames: parseNameList(tpaNames, "tpa") };
 }
 
@@ -43,6 +45,7 @@ const publicAccountSelect = {
   spawnerIntervalMinutes: true,
   autoPayEnabled: true,
   autoPayName: true,
+  autoPayTimes: true,
   homesJson: true,
   tpaNames: true,
   status: true,

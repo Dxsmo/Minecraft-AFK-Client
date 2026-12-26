@@ -253,7 +253,10 @@ See [engine migration](docs/ENGINE-MIGRATION.md) for installation and login cach
   again 1.5 seconds after a `/sethome` or `/delhome` from the console; the
   answered homes become buttons that run `/home <name>`. The TPA list stores
   player names per account; each row runs `/tpa` or `/tpahere`, "−" removes it.
-- Manual commands take priority. `/desmo` reads nine `/sellmulti` categories
+- Auto Pay sends the whole balance to one player every day at each chosen time
+  (German time, 00:00 by default, up to 12 per account); an account that is
+  offline at that time skips it.
+- Manual commands take priority. `/desmo` (also `/sm` or `/SM`) reads nine `/sellmulti` categories
   (menu title is not required; small-caps tooltips are understood).
 - Spawner, page 1 only: drop items are clicked into the inventory and dropped
   from there ("Ganze Seite droppen" when every stack is a drop item); "Alles

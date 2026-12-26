@@ -37,7 +37,7 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="max-w-md space-y-6">
+    <div className="space-y-5">
       <div>
         <h1 className="text-xl font-semibold" style={{ color: "var(--text)" }}>
           Settings
@@ -47,6 +47,7 @@ export function SettingsPage() {
         </p>
       </div>
 
+      <div className="settings-cards">
       <ColorSettings />
 
       <form onSubmit={handleSubmit} className="card space-y-3 p-5">
@@ -94,6 +95,7 @@ export function SettingsPage() {
       </form>
 
       {user && <TwoFactorSettings />}
+      </div>
     </div>
   );
 }

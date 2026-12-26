@@ -253,7 +253,7 @@ export class MinecraftClient extends EventEmitter {
       this.emitConsole("ERROR", "Bot is not online, cannot send command");
       return undefined;
     }
-    const sent = this.sendToBot(command === "/desmo" ? { type: "read_sell_multipliers" } : { type: "chat", text: command });
+    const sent = this.sendToBot(/^(?:\/desmo|\/sm|\/SM)$/.test(command) ? { type: "read_sell_multipliers" } : { type: "chat", text: command });
     if (sent) {
       const event = this.emitConsole("USER_COMMAND", command);
       if (/^\/(?:sethome|delhome)(?:\s|$)/i.test(command.trim())) this.refreshHomesSoon();
@@ -283,11 +283,11 @@ export class MinecraftClient extends EventEmitter {
     return true;
   }
 
-  /** Daily payment at midnight, `delayMs` from now. An account that is offline skips the day. */
-  autoPay(delayMs: number): void {
-    if (!this.config.autoPayEnabled) return;
+  /** Payment at one of the chosen times, `delayMs` from now. An account that is offline skips it. */
+  autoPay(time: string, delayMs: number): void {
+    if (!this.config.autoPayEnabled || !this.config.autoPayTimes?.includes(time)) return;
     // Accounts nobody started stay silent.
-    if (this.pay(delayMs) === "OFFLINE" && this.status !== "OFFLINE") this.emitConsole("WARNING", "Auto Pay: account was not online at 00:00; nothing is paid today");
+    if (this.pay(delayMs) === "OFFLINE" && this.status !== "OFFLINE") this.emitConsole("WARNING", `Auto Pay: account was not online at ${time}; nothing is paid this time`);
   }
 
   /** The same run right now, whether or not the daily payment is switched on. */

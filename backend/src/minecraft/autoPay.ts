@@ -1,14 +1,21 @@
 import { TPA_NAME } from "./quickActions.js";
 
-/** The bots prepare (finish a sale, close menus) this long before midnight. */
+/** The bots prepare (finish a sale, close menus) this long before the payment time. */
 export const AUTO_PAY_LEAD_MS = 3000;
-/** A wake-up later than this (host asleep, clock corrected) skips the day. */
+/** A wake-up later than this (host asleep, clock corrected) skips that time. */
 const MAX_LATE_MS = 5000;
-const MAX_SLEEP_MS = 60_000;
-const DAY_MS = 86_400_000;
+const MINUTE_MS = 60_000, HOUR_MS = 3_600_000;
 const ZONE = "Europe/Berlin";
 
 export const isPayName = (name: string): boolean => TPA_NAME.test(name);
+
+export const MAX_PAY_TIMES = 12;
+export const DEFAULT_PAY_TIME = "00:00";
+/** A wall clock time of the day, "HH:MM". */
+export const PAY_TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+
+/** The stored, comma-separated times of an account. */
+export const parsePayTimes = (raw: string): string[] => raw.split(",").filter(time => PAY_TIME.test(time));
 
 /** Local wall clock of the zone, expressed as if it were UTC. */
 export function wallClock(at: number): number {
@@ -17,11 +24,10 @@ export function wallClock(at: number): number {
   return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second) + at % 1000;
 }
 
-/** The next 00:00 German time strictly after `now` (summer time included). */
-export function nextMidnight(now: number): number {
-  const midnight = (Math.floor(wallClock(now) / DAY_MS) + 1) * DAY_MS;
-  const guess = midnight - (wallClock(now) - now);
-  return midnight - (wallClock(guess) - guess);
+/** German "HH:MM" of a full minute. The hour that comes twice when summer time ends counts only once. */
+export function payTimeAt(minute: number): string | null {
+  const local = wallClock(minute);
+  return wallClock(minute - HOUR_MS) === local ? null : new Date(local).toISOString().slice(11, 16);
 }
 
 /** Reads the answer to "/bal": the whole amount as plain digits (cents are
@@ -34,34 +40,32 @@ export function parseBalance(line: string): string | "unreadable" | null {
   return amount ? amount[1].replace(/\./g, "").replace(/^0+(?=\d)/, "") : "unreadable";
 }
 
-/** Calls `run` shortly before every midnight with the remaining milliseconds. */
+/** Calls `run` shortly before every full minute with its German time and the remaining milliseconds. */
 export class AutoPayScheduler {
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private midnight = 0;
+  private minute = 0;
 
-  constructor(private readonly run: (delayMs: number) => void, private readonly clock: () => number = Date.now) {}
+  constructor(private readonly run: (time: string, delayMs: number) => void, private readonly clock: () => number = Date.now) {}
 
-  start(): void {
-    if (this.timer) return;
-    this.midnight = nextMidnight(this.clock() + AUTO_PAY_LEAD_MS);
-    this.sleep();
-  }
+  start(): void { if (!this.timer) this.sleep(); }
 
   stop(): void { if (this.timer) clearTimeout(this.timer); this.timer = null; }
 
-  /** Short sleeps, so that a corrected system clock never shifts the time. */
+  /** Never longer than a minute, so that a corrected system clock never shifts the time. */
   private sleep(): void {
-    const wait = this.midnight - AUTO_PAY_LEAD_MS - this.clock();
-    this.timer = setTimeout(() => this.wake(), Math.min(MAX_SLEEP_MS, Math.max(0, wait)));
+    const now = this.clock();
+    this.minute = (Math.floor((now + AUTO_PAY_LEAD_MS) / MINUTE_MS) + 1) * MINUTE_MS;
+    this.timer = setTimeout(() => this.wake(), this.minute - AUTO_PAY_LEAD_MS - now);
     this.timer.unref();
   }
 
   private wake(): void {
-    const now = this.clock();
-    if (now >= this.midnight - AUTO_PAY_LEAD_MS) {
-      if (now - this.midnight <= MAX_LATE_MS) this.run(Math.max(0, this.midnight - now));
-      this.midnight = nextMidnight(now + AUTO_PAY_LEAD_MS);
-    } else this.midnight = nextMidnight(now + AUTO_PAY_LEAD_MS); // The clock may have been set back.
+    const early = this.minute - this.clock();
+    // Outside this window the clock was changed or the host slept.
+    if (early <= AUTO_PAY_LEAD_MS && early >= -MAX_LATE_MS) {
+      const time = payTimeAt(this.minute);
+      if (time) this.run(time, Math.max(0, early));
+    }
     this.sleep();
   }
 }

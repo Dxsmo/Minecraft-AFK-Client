@@ -771,15 +771,33 @@ describe("MinecraftClient (isolated engine) state machine", () => {
     expect(events).toHaveLength(1); expect(events[0].message).toContain("Farming stars");
   });
 
-  it("intercepts only exact /desmo and prints all nine results without sending them to Minecraft", async () => {
+  it("starts Auto Pay only at the chosen times and names a time it missed", async () => {
+    const client = makeClient({ autoPayEnabled: true, autoPayName: "Alex", autoPayTimes: ["00:00", "12:30"] });
+    const events: any[] = [];
+    client.on("console", event => events.push(event));
+    client.autoPay("12:30", 3000);
+    expect(events).toHaveLength(0); // never started: stays silent
+    client.connect(); client.autoPay("12:30", 3000);
+    expect(events.at(-1).message).toContain("not online at 12:30");
+    lastChild().send({ type: "spawn" }); await tick();
+    const child = lastChild(); child.stdin.write.mockClear();
+    client.autoPay("12:00", 3000);
+    expect(child.stdin.write).not.toHaveBeenCalled();
+    client.autoPay("12:30", 3000);
+    expect(JSON.parse(String(child.stdin.write.mock.calls[0][0]))).toEqual({ type: "auto_pay", name: "Alex", delay_ms: 3000 });
+  });
+
+  it("intercepts only exact /desmo, /sm and /SM and prints all nine results without sending them to Minecraft", async () => {
     const client = makeClient();
     const events: any[] = [];
     client.on("console", event => events.push(event));
     client.connect(); lastChild().send({ type: "spawn" }); await tick();
     const child = lastChild(); child.stdin.write.mockClear();
-    expect(client.sendCommand("/desmo")).toBe(true);
-    expect(JSON.parse(String(child.stdin.write.mock.calls[0][0]))).toEqual({ type: "read_sell_multipliers" });
-    for (const command of ["/sellmulti", "/DESMO", "/desmo extra", "/desmo/"]) {
+    for (const command of ["/desmo", "/sm", "/SM"]) {
+      expect(client.sendCommand(command)).toBe(true);
+      expect(JSON.parse(String(child.stdin.write.mock.calls.at(-1)![0]))).toEqual({ type: "read_sell_multipliers" });
+    }
+    for (const command of ["/sellmulti", "/DESMO", "/desmo extra", "/desmo/", "/sm x", "/smite"]) {
       expect(client.sendCommand(command)).toBe(true);
       expect(JSON.parse(String(child.stdin.write.mock.calls.at(-1)![0]))).toEqual({ type: "chat", text: command });
     }

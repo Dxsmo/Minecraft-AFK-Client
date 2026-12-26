@@ -8,6 +8,7 @@ import { createStatusPersistence } from "./statusPersistence.js";
 import { persistSellEarning } from "./earningPersistence.js";
 import { parseSpawnerActions, resolveSpawnerActions } from "./spawners.js";
 import { parseNameList } from "./quickActions.js";
+import { parsePayTimes } from "./autoPay.js";
 import type { MinecraftAccount } from "@prisma/client";
 
 export type ConsoleEventListener = (event: ConsoleEvent) => void;
@@ -41,6 +42,7 @@ function toRuntimeConfig(account: MinecraftAccount): ClientRuntimeConfig {
     spawnerIntervalMinutes: account.spawnerIntervalMinutes,
     autoPayEnabled: account.autoPayEnabled,
     autoPayName: account.autoPayName,
+    autoPayTimes: parsePayTimes(account.autoPayTimes),
     homes: parseNameList(account.homesJson),
   };
 }
@@ -272,10 +274,10 @@ export class ClientManager {
     return client.cleanSpawner();
   }
 
-  /** Starts the daily payment of every account that has Auto Pay switched on. */
-  autoPay(delayMs: number): void {
+  /** Starts the payment of every account whose Auto Pay is set to this time. */
+  autoPay(time: string, delayMs: number): void {
     for (const client of this.clients.values()) {
-      try { client.autoPay(delayMs); }
+      try { client.autoPay(time, delayMs); }
       catch (err) { logger.error({ err }, "Auto Pay could not be started"); }
     }
   }

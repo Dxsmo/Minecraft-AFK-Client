@@ -75,7 +75,7 @@ export function TwoFactorSettings() {
         <p className="text-sm" style={muted}>Signing in from a new IP address asks for a code from your authenticator app. Verified addresses need only the password until they are unused for 30 days. {status.recoveryCodesLeft} of 10 recovery codes are left.</p>
         {status.verifiedIps.length > 0 && <div>
           <p className="label">Verified IP addresses</p>
-          <ul className="space-y-1 font-mono text-xs" style={muted}>{status.verifiedIps.map(ip => <li key={ip} className="break-all">{ip.endsWith("::") ? `${ip}/64` : ip}</li>)}</ul>
+          <ul className="max-h-24 space-y-1 overflow-y-auto font-mono text-xs" style={muted}>{status.verifiedIps.map(ip => <li key={ip} className="break-all">{ip.endsWith("::") ? `${ip}/64` : ip}</li>)}</ul>
         </div>}
         <div className="flex flex-wrap gap-2">
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => open("renew")}>New recovery codes</button>
@@ -100,12 +100,12 @@ export function TwoFactorSettings() {
       </>}
 
       {(step === "password" || step === "scan" || step === "disable" || step === "renew") && (
-        <form onSubmit={event => void submit(event)} className="space-y-3">
+        <form onSubmit={event => void submit(event)} className="space-y-2.5">
           {step === "scan" && setup && <>
             <p className="text-sm" style={muted}>Scan this code with your authenticator app or the iPhone camera.</p>
             <QrCode text={setup.uri} />
             <p className="text-sm" style={muted}>
-              On this device: <a href={setup.uri} className="font-medium underline" style={{ color: "var(--accent)" }}>open in Apple Passwords or another app</a>
+              On this device: <a href={setup.uri} className="font-medium underline" style={{ color: "var(--accent)" }}>open in an app</a>
             </p>
             <p className="text-xs" style={subtle}>Or enter this key by hand: <span className="select-all break-all font-mono" style={muted}>{setup.secret.replace(/(.{4})(?!$)/g, "$1 ")}</span></p>
           </>}
@@ -143,7 +143,7 @@ function QrCode({ text }: { text: string }) {
     return { size: count + 8, path: modules };
   }, [text]);
   return (
-    <svg viewBox={`0 0 ${size} ${size}`} role="img" aria-label="QR code for your authenticator app" shapeRendering="crispEdges" className="mx-auto block w-52 max-w-full rounded-lg">
+    <svg viewBox={`0 0 ${size} ${size}`} role="img" aria-label="QR code for your authenticator app" shapeRendering="crispEdges" className="mx-auto block w-40 max-w-full rounded-lg">
       <rect width={size} height={size} fill="#fff" /><path d={path} fill="#000" />
     </svg>
   );

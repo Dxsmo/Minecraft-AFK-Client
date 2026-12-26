@@ -1,11 +1,15 @@
 import { z } from "zod";
 import { isSlashCommand } from "../minecraft/slashCommands.js";
 import { SPAWNER_INTERVAL_MAX_MINUTES, SPAWNER_TYPE_IDS } from "../minecraft/spawners.js";
-import { isPayName } from "../minecraft/autoPay.js";
+import { DEFAULT_PAY_TIME, isPayName, MAX_PAY_TIMES, PAY_TIME } from "../minecraft/autoPay.js";
 import { MAX_TPA_NAMES, TPA_NAME } from "../minecraft/quickActions.js";
 
 /** Receiver of the daily Auto Pay ("" = none). */
 const autoPayName = z.string().trim().refine(name => name === "" || isPayName(name), { message: "Invalid Minecraft name" });
+
+/** When Auto Pay runs; stored sorted and without duplicates. */
+const autoPayTimes = z.array(z.string().regex(PAY_TIME, "Times look like 00:00")).min(1).max(MAX_PAY_TIMES);
+const storeTimes = (times: string[]) => [...new Set(times)].sort().join(",");
 
 /** Per-item spawner handling: what to do with each item type the spawner makes. */
 const spawnerActions = z
@@ -53,6 +57,7 @@ export const createAccountSchema = z
     spawnerIntervalMinutes: z.coerce.number().int().min(1).max(SPAWNER_INTERVAL_MAX_MINUTES).default(15),
     autoPayEnabled: z.boolean().default(false),
     autoPayName: autoPayName.default(""),
+    autoPayTimes: autoPayTimes.default([DEFAULT_PAY_TIME]).transform(storeTimes),
   });
 
 /**
@@ -82,6 +87,7 @@ export const updateAccountSchema = z.object({
   spawnerIntervalMinutes: z.coerce.number().int().min(1).max(SPAWNER_INTERVAL_MAX_MINUTES).optional(),
   autoPayEnabled: z.boolean().optional(),
   autoPayName: autoPayName.optional(),
+  autoPayTimes: autoPayTimes.optional().transform((v) => (v ? storeTimes(v) : undefined)),
 });
 
 /** Replaces the TPA quick-button name list of an account. */
