@@ -13,6 +13,7 @@ import { registerFailedLogin, clearFailedLogins } from "../security/ipBans.js";
 import { recordLogin } from "../security/loginEvents.js";
 import { randomBytes } from "node:crypto";
 import { findUsernameMatches } from "../users/username.js";
+import { savedColor } from "../profile/service.js";
 
 // Unknown users still perform the same password work as incorrect passwords.
 const dummyPasswordHash = hashPassword(randomBytes(32).toString("hex"));
@@ -93,7 +94,7 @@ export default async function authRoutes(app: FastifyInstance) {
         .setCookie(config.session.cookieName, sessionId, cookieOpts)
         // Non-httpOnly so the SPA can read it and echo it back as a CSRF header.
         .setCookie("afk_csrf", csrfToken, { ...cookieOpts, httpOnly: false })
-        .send({ id: user.id, username: user.username, role: user.role });
+        .send({ id: user.id, username: user.username, role: user.role, color: savedColor(user.dashboardPreferences) });
     },
   );
 

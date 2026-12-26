@@ -3,9 +3,9 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import type { ConsoleLogEntry } from "../lib/types";
 
 const TYPE_STYLES: Record<ConsoleLogEntry["type"], string> = {
-  SYSTEM: "#60a5fa",
-  CHAT: "#e4e4e7",
-  SERVER_MESSAGE: "#c4b5fd",
+  SYSTEM: "var(--text-muted)",
+  CHAT: "var(--text)",
+  SERVER_MESSAGE: "color-mix(in oklab, var(--accent) 60%, var(--text))",
   USER_COMMAND: "#38bdf8",
   ERROR: "#f87171",
   WARNING: "#fbbf24",
@@ -24,7 +24,7 @@ const timeFormatter = new Intl.DateTimeFormat(undefined, { hour12: false, hour: 
 const ConsoleRow = memo(function ConsoleRow({ log }: { log: ConsoleLogEntry }) {
   return (
     <div className="console-row flex min-w-0 gap-2 whitespace-pre-wrap break-words">
-      <span className="console-time shrink-0 tabular-nums" style={{ color: "#52525b" }}>{timeFormatter.format(new Date(log.createdAt))}</span>
+      <span className="console-time shrink-0 tabular-nums" style={{ color: "var(--text-subtle)" }}>{timeFormatter.format(new Date(log.createdAt))}</span>
       <span className="w-9 shrink-0 text-right text-[10px] font-semibold" style={{ color: TYPE_STYLES[log.type], opacity: 0.7 }}>{TYPE_LABEL[log.type]}</span>
       <span className="console-message min-w-0 flex-1" style={{ color: TYPE_STYLES[log.type], overflowWrap: "anywhere" }}>{log.message}</span>
     </div>
@@ -104,7 +104,7 @@ export const ConsoleView = memo(function ConsoleView({ logs, className = "h-[440
       }}
       role="log" aria-label="Account console" aria-live="off" tabIndex={0} data-log-count={logs.length} data-last-log-id={logs.at(-1)?.id}>
       {logs.length === 0 && (
-        <p style={{ color: "#52525b" }}>No console output yet. Start the client to see live output.</p>
+        <p style={{ color: "var(--text-subtle)" }}>No console output yet. Start the client to see live output.</p>
       )}
       <div ref={virtualizer.containerRef} style={{ position: "relative", width: "100%" }}>
         {virtualizer.getVirtualItems().map(item => (

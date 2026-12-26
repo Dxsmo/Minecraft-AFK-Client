@@ -191,6 +191,11 @@ Copy `.env.example` to `.env` (repo root) for Docker Compose, or to
   old local keys are only removed after the server confirms the profile. Edits
   save automatically, remain queued on temporary failures with a retry action, and finish
   when navigating between pages. Returning focus refreshes the saved profile.
+- Every user picks the website colour for their own view under **Settings →
+  Color**: a preset or any custom colour. It is saved on click in the same
+  database profile and is already part of the login response, so the website
+  opens in it on every device. The login screen keeps its own look, and status
+  colours (online, warning, error) never change.
 - The system will always refuse to delete/disable/demote the **last**
   remaining active admin, so you can't lock yourself out.
 - Any user can change their own password under **Settings** (requires the
@@ -211,10 +216,8 @@ of overwriting a newer version, with options to reload or save a private copy.
 There is no word/character cap; each save request has a 64 MiB transport limit.
 
 Website login and sharing match usernames regardless of letter case; passwords
-remain case-sensitive. **Anmeldedaten speichern** remembers the username locally
-and offers the password to the browser's password manager after a successful
-login. Browser confirmation/settings control password saving and autofill;
-the website never persists the password in localStorage. Press **Enter** in the
+remain case-sensitive. The browser's password manager can save and fill in the
+login; the website never persists the password in localStorage. Press **Enter** in the
 login form to sign in.
 
 ---

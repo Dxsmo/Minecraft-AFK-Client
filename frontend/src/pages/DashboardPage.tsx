@@ -225,7 +225,7 @@ export function DashboardPage() {
       <p className="mobile-only text-sm" style={{ color: "var(--text-muted)" }}>{counts.online} / {counts.total} Accounts online</p>
       <div className="desktop-only grid grid-cols-1 gap-3 sm:grid-cols-3">
         <StatCard label="Online" value={counts.online} accent="#38bdf8" />
-        <StatCard label="Offline" value={counts.offline} accent="#8a8a93" />
+        <StatCard label="Offline" value={counts.offline} accent="#958e88" />
         <StatCard label="Errors" value={counts.error} accent="#f87171" />
       </div>
 

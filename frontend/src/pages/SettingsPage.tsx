@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useAuth } from "../lib/useAuth";
 import { api, ApiError } from "../lib/api";
+import { ColorSettings } from "../components/ColorSettings";
 import { TwoFactorSettings } from "../components/TwoFactorSettings";
 
 export function SettingsPage() {
@@ -45,6 +46,8 @@ export function SettingsPage() {
           Signed in as {user?.username} · {user?.role}
         </p>
       </div>
+
+      <ColorSettings />
 
       <form onSubmit={handleSubmit} className="card space-y-3 p-5">
         <h2 className="text-sm font-semibold" style={{ color: "var(--text)" }}>

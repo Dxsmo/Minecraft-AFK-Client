@@ -164,7 +164,7 @@ export function Layout() {
         <main className="min-w-0 flex-1 p-3 sm:p-6">
           <div className="mx-auto max-w-6xl">
             <ErrorBoundary resetKey={location.pathname}>
-              <Suspense fallback={<p role="status" className="text-sm text-slate-400">Loading page…</p>}>
+              <Suspense fallback={<p role="status" className="text-sm" style={{ color: "var(--text-muted)" }}>Loading page…</p>}>
                 <Outlet />
               </Suspense>
             </ErrorBoundary>

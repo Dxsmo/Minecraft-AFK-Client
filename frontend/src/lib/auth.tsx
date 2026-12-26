@@ -1,13 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, clearApiReadCache } from "./api";
 import type { CurrentUser } from "./types";
 import { AuthContext } from "./authContext";
 import { useDashboardPreferences } from "./useDashboardPreferences";
+import { applyColor } from "./theme";
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<CurrentUser | null>(null);
   // Keep pending profile writes alive when navigating between website pages.
   const dashboardProfile = useDashboardPreferences(user);
+  // The login already brings the colour; signed out, the next user starts with the default look.
+  const color = (dashboardProfile.preferences ? dashboardProfile.preferences.color : user?.color) ?? null;
+  useLayoutEffect(() => applyColor(color), [color]);
   // A fresh document always starts signed out; rendering its login form does
   // not require a round trip to the server.
   const [loading, setLoading] = useState(false);
@@ -34,6 +38,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    // Left over from the removed "Remember login".
+    try { localStorage.removeItem("afk.remembered-login.v1"); } catch { /* Optional cleanup. */ }
     // Security: every fresh document load (a reload or a newly opened tab)
     // starts logged out. We proactively destroy any lingering server session
     // so the httpOnly session cookie can't silently re-authenticate the

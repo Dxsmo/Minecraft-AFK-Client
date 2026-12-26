@@ -3,6 +3,7 @@ import { buildApp } from "../../src/app.js";
 import { prisma } from "../../src/database/prisma.js";
 import { createSession } from "../../src/auth/session.js";
 import { config } from "../../src/config/config.js";
+import { hashPassword } from "../../src/auth/password.js";
 
 let app: Awaited<ReturnType<typeof buildApp>>;
 let users: { id: string; username: string; role: "ADMIN" | "USER"; status: "ACTIVE" | "DISABLED" }[];
@@ -12,7 +13,7 @@ const headers = (index = 0, csrf = true) => ({ cookie: `${config.session.cookieN
   ...(csrf ? { "x-csrf-token": sessions[index].csrfToken } : {}) });
 const read = (index = 0) => app.inject({ url: "/api/profile/dashboard", headers: headers(index) });
 const patch = (payload: unknown, index = 0) => app.inject({ method: "PATCH", url: "/api/profile/dashboard", headers: headers(index), payload });
-const empty = { accountOrder: [], blurredAccountIds: [], uploaderOrder: [], collapsedUploaderIds: [] };
+const empty = { color: null, accountOrder: [], blurredAccountIds: [], uploaderOrder: [], collapsedUploaderIds: [] };
 
 beforeAll(async () => { app = await buildApp(); });
 beforeEach(async () => {
@@ -80,10 +81,28 @@ describe("personal dashboard profiles", () => {
     const secondDevice = await createSession(users[2].id, {});
     expect((await app.inject({ method: "PATCH", url: "/api/profile/dashboard", payload: { blur: { accountId: accounts[1].id, value: true } },
       headers: { cookie: `${config.session.cookieName}=${secondDevice.sessionId}`, "x-csrf-token": secondDevice.csrfToken } })).statusCode).toBe(200);
-    expect((await read(2)).json().preferences).toEqual({ accountOrder, uploaderOrder,
+    expect((await read(2)).json().preferences).toEqual({ color: null, accountOrder, uploaderOrder,
       collapsedUploaderIds: [uploaderOrder[0]], blurredAccountIds: [accounts[0].id, accounts[1].id] });
     expect((await read(3)).json().preferences).toEqual(empty);
     expect((await patch({ uploaderOrder: ["user:missing"] }, 2)).statusCode).toBe(400);
+  });
+
+  it("saves a website colour per user, keeps it next to other edits and resets it", async () => {
+    expect((await patch({ color: "#6fa3f5" })).json().preferences).toEqual({ ...empty, color: "#6fa3f5" });
+    await patch({ blur: { accountId: accounts[0].id, value: true } });
+    expect((await read()).json().preferences).toEqual({ ...empty, color: "#6fa3f5", blurredAccountIds: [accounts[0].id] });
+    expect((await read(1)).json().preferences).toEqual(empty);
+    for (const color of ["red", "#fff", "#6fa3f5;}", "url(x)", 5]) expect((await patch({ color })).statusCode).toBe(400);
+    expect((await patch({ color: null })).json().preferences.color).toBeNull();
+    // Preferences saved before colours existed stay intact.
+    const old = { accountOrder: [], blurredAccountIds: [accounts[1].id], uploaderOrder: [], collapsedUploaderIds: [] };
+    await prisma.user.update({ where: { id: users[1].id }, data: { dashboardPreferences: JSON.stringify(old) } });
+    expect((await read(1)).json().preferences).toEqual({ ...old, color: null });
+    // The login brings the colour along.
+    await prisma.user.update({ where: { id: users[0].id }, data: { passwordHash: await hashPassword("colour-test") } });
+    await patch({ color: "#a98bf0" });
+    const login = await app.inject({ method: "POST", url: "/api/auth/login", payload: { username: "profile-0", password: "colour-test" } });
+    expect(login.json()).toMatchObject({ id: users[0].id, color: "#a98bf0" });
   });
 
   it("imports old settings once, filters stale IDs and never overwrites a saved profile", async () => {

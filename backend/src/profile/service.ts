@@ -12,6 +12,9 @@ function decode(raw: string | null): DashboardPreferences {
   return preferencesSchema.parse({});
 }
 
+/** The website colour, sent with the login so the page never flashes in the default one. */
+export const savedColor = (dashboardPreferences: string | null) => decode(dashboardPreferences).color;
+
 export function applyAccountOrder<T extends { id: string }>(accounts: T[], order: string[]): T[] {
   const ranks = new Map(order.map((id, index) => [id, index]));
   // Stable sorting preserves the legacy order for accounts without a preference.
@@ -34,6 +37,7 @@ async function scope(db: Prisma.TransactionClient, session: SessionContext) {
 
 function visible(preferences: DashboardPreferences, allowed: Awaited<ReturnType<typeof scope>>) {
   return {
+    color: preferences.color,
     accountOrder: preferences.accountOrder.filter(id => allowed.accounts.has(id)),
     blurredAccountIds: preferences.blurredAccountIds.filter(id => allowed.accounts.has(id)),
     uploaderOrder: preferences.uploaderOrder.filter(id => allowed.uploaders.has(id)),
@@ -62,6 +66,7 @@ export async function updatePreferences(session: SessionContext, patch: Preferen
     const user = await db.user.findUniqueOrThrow({ where: { id: session.user.id }, select: { dashboardPreferences: true } });
     const allowed = await scope(db, session);
     const preferences = decode(user.dashboardPreferences);
+    if (patch.color !== undefined) preferences.color = patch.color;
     if (patch.accountOrder !== undefined) {
       if (patch.accountOrder.length !== allowed.accounts.size || patch.accountOrder.some(id => !allowed.accounts.has(id))) {
         invalid("Invalid account order payload");

@@ -326,7 +326,7 @@ export function AccountSettingsPanel({
                   checked={autoSellEnabled}
                   onChange={setAutoSellEnabled}
                 />
-                <p className="text-xs text-slate-400">Auto-sell only uses /sell.</p>
+                <p className="text-xs" style={{ color: "var(--text-muted)" }}>Auto-sell only uses /sell.</p>
                 <Field label="Press sell button every">
                   <NumberInput value={autoSellIntervalSeconds} onChange={setAutoSellIntervalSeconds} min={0.25} max={3600} step={0.05} suffix="s" />
                 </Field>

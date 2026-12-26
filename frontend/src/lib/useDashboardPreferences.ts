@@ -5,6 +5,8 @@ import type { CurrentUser, DashboardPreferences } from "./types";
 type Patch = {
   accountOrder?: string[];
   uploaderOrder?: string[];
+  /** #rrggbb, or null for the default look. */
+  color?: string | null;
   blur?: { accountId: string; value: boolean };
   collapse?: { uploaderId: string; value: boolean };
 };
@@ -15,6 +17,7 @@ function apply(preferences: DashboardPreferences, patch: Patch): DashboardPrefer
   return { ...preferences,
     ...(patch.accountOrder && { accountOrder: patch.accountOrder }),
     ...(patch.uploaderOrder && { uploaderOrder: patch.uploaderOrder }),
+    ...(patch.color !== undefined && { color: patch.color }),
     ...(patch.blur && { blurredAccountIds: membership(preferences.blurredAccountIds, patch.blur.accountId, patch.blur.value) }),
     ...(patch.collapse && { collapsedUploaderIds: membership(preferences.collapsedUploaderIds, patch.collapse.uploaderId, patch.collapse.value) }),
   };
@@ -30,7 +33,7 @@ function readLegacy(user: CurrentUser): DashboardPreferences | null {
     const strings = (value: unknown): string[] => Array.isArray(value)
       ? [...new Set(value.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 160))].slice(0, 10000) : [];
     const categories = user.role === "ADMIN" ? parse(uploader) : null;
-    return { accountOrder: [], blurredAccountIds: strings(parse(blur)),
+    return { color: null, accountOrder: [], blurredAccountIds: strings(parse(blur)),
       uploaderOrder: strings(categories?.order), collapsedUploaderIds: strings(categories?.collapsed) };
   } catch { return null; }
 }

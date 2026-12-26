@@ -24,6 +24,8 @@ export interface CurrentUser {
   username: string;
   role: Role;
   status: UserStatus;
+  /** Sent with the login, so the website opens in the user's colour right away. */
+  color?: string | null;
 }
 
 export interface ManagedUser {
@@ -39,6 +41,7 @@ export interface ManagedUser {
 }
 
 export interface DashboardPreferences {
+  color: string | null;
   accountOrder: string[];
   blurredAccountIds: string[];
   uploaderOrder: string[];
