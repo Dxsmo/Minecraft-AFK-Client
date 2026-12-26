@@ -2,7 +2,7 @@
 
 /*
  * Dark glass: nearly black, surfaces with a hint of the user's colour. The login
- * screen always keeps the same tokens in full brown. Layout and status colours stay
+ * screen always keeps its own greyish brown. Layout and status colours stay
  * independent of the decorative palette.
  */
 :root {
@@ -105,33 +105,33 @@ body {
 .color-swatch { width: 1.75rem; height: 1.75rem; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16); }
 .color-option[data-selected="true"] .color-swatch { box-shadow: 0 0 0 2px var(--bg-elev), 0 0 0 4px var(--accent); }
 
-/* Login: the same tokens in full brown, with a strong glow behind him. */
+/* Login: fixed greyish brown tokens, with a glow behind him. */
 .login-scene {
-  --bg: #080503;
-  --bg-elev: #140c07;
-  --surface: #1c110a;
-  --surface-hover: #2a1a10;
-  --border: rgba(255, 204, 150, 0.11);
-  --border-strong: rgba(255, 204, 150, 0.2);
-  --text: #f6eadd;
-  --text-muted: #c2aa93;
-  --text-subtle: #a08770;
-  --accent: #dc9a5c;
-  --accent-light: #f3cfa6;
-  --accent-soft: rgba(226, 154, 88, 0.13);
-  --panel-fill: linear-gradient(150deg, rgba(33, 20, 12, 0.92), rgba(16, 10, 6, 0.95) 65%, rgba(23, 14, 8, 0.94));
-  --panel-edge: linear-gradient(150deg, rgba(255, 190, 125, 0.26), rgba(255, 190, 125, 0.05) 50%, rgba(255, 190, 125, 0.13));
-  --panel-edge-hover: linear-gradient(150deg, rgba(255, 190, 125, 0.44), rgba(255, 190, 125, 0.12) 50%, rgba(255, 190, 125, 0.26));
-  --panel-shadow: 0 6px 24px rgba(0, 0, 0, 0.35), inset 0 1px rgba(255, 220, 180, 0.055);
-  --control-fill: linear-gradient(135deg, rgba(42, 26, 16, 0.94), rgba(25, 15, 9, 0.97));
-  --active-fill: linear-gradient(115deg, rgba(76, 46, 26, 0.94), rgba(45, 27, 16, 0.97) 65%, rgba(56, 34, 20, 0.95));
-  --focus-ring: rgba(226, 154, 88, 0.22);
+  --bg: #070504;
+  --bg-elev: #110d0b;
+  --surface: #171310;
+  --surface-hover: #231d19;
+  --border: rgba(232, 211, 189, 0.11);
+  --border-strong: rgba(232, 211, 189, 0.2);
+  --text: #f0ebe6;
+  --text-muted: #b7ada3;
+  --text-subtle: #958a81;
+  --accent: #caa17d;
+  --accent-light: #e8d2b9;
+  --accent-soft: rgba(207, 162, 124, 0.13);
+  --panel-fill: linear-gradient(150deg, rgba(28, 22, 19, 0.92), rgba(13, 11, 9, 0.95) 65%, rgba(19, 15, 13, 0.94));
+  --panel-edge: linear-gradient(150deg, rgba(227, 199, 174, 0.26), rgba(227, 199, 174, 0.05) 50%, rgba(227, 199, 174, 0.13));
+  --panel-edge-hover: linear-gradient(150deg, rgba(227, 199, 174, 0.44), rgba(227, 199, 174, 0.12) 50%, rgba(227, 199, 174, 0.26));
+  --panel-shadow: 0 6px 24px rgba(0, 0, 0, 0.35), inset 0 1px rgba(239, 224, 207, 0.055);
+  --control-fill: linear-gradient(135deg, rgba(35, 29, 25, 0.94), rgba(21, 17, 14, 0.97));
+  --active-fill: linear-gradient(115deg, rgba(64, 51, 43, 0.94), rgba(38, 30, 26, 0.97) 65%, rgba(47, 38, 32, 0.95));
+  --focus-ring: rgba(207, 162, 124, 0.22);
 
   --card-width: 25rem;
   /* One pixel of the skin on screen; everything about the figure is measured in it.
      The last value of min() keeps his raised arm inside the screen. */
   --u: min(max(2.25vw, 2.6vh), 54px, (50vw - var(--card-width) / 2 - 1.25rem) / 17.6);
-  --panel-shadow: 0 30px 80px rgba(0, 0, 0, 0.7), inset 0 1px rgba(255, 220, 180, 0.06);
+  --panel-shadow: 0 30px 80px rgba(0, 0, 0, 0.7), inset 0 1px rgba(239, 224, 207, 0.06);
   position: relative;
   display: grid;
   place-items: center;
@@ -140,16 +140,16 @@ body {
   overflow: hidden;
   background:
     var(--grain),
-    radial-gradient(75vw 95vh at 14% 78%, rgba(104, 52, 22, 0.62), rgba(56, 28, 12, 0.34) 42%, transparent 72%),
-    linear-gradient(35deg, #160c06 0%, #0b0604 45%, #040202 78%, #020101 100%);
+    radial-gradient(75vw 95vh at 14% 78%, rgba(85, 63, 52, 0.62), rgba(45, 33, 27, 0.34) 42%, transparent 72%),
+    linear-gradient(35deg, #120e0b 0%, #090706 45%, #030202 78%, #020101 100%);
 }
-html:has(.login-scene) { scrollbar-gutter: auto; background: #050302; }
+html:has(.login-scene) { scrollbar-gutter: auto; background: #040303; }
 .login-center { position: relative; width: min(100%, var(--card-width)); }
 .login-card { padding: 2.25rem 2rem 2rem; }
-.login-card .input { background: linear-gradient(135deg, rgba(5, 3, 2, 0.72), rgba(12, 7, 4, 0.8)); }
-.login-card .input:focus { border-color: rgba(255, 200, 145, 0.65); }
-.login-card .btn-primary { background: linear-gradient(135deg, #efc491, #d89352 75%, #e0a165); color: #1f1007; box-shadow: inset 0 1px rgba(255, 240, 220, 0.6), 0 0 34px rgba(216, 134, 66, 0.34); }
-.login-card .btn-primary:hover:not(:disabled) { background: linear-gradient(135deg, #f8d5a9, #e4a466 75%, #ebb27a); }
+.login-card .input { background: linear-gradient(135deg, rgba(4, 3, 3, 0.72), rgba(10, 8, 6, 0.8)); }
+.login-card .input:focus { border-color: rgba(239, 205, 172, 0.65); }
+.login-card .btn-primary { background: linear-gradient(135deg, #e2c8a9, #c59b75 75%, #cfa884); color: #1b120c; box-shadow: inset 0 1px rgba(250, 241, 229, 0.6), 0 0 34px rgba(195, 144, 106, 0.34); }
+.login-card .btn-primary:hover:not(:disabled) { background: linear-gradient(135deg, #edd8bd, #d2ab86 75%, #dbb896); }
 .login-title { text-align: center; }
 .login-title h1 { font-size: clamp(2rem, 1.6rem + 1.2vw, 2.5rem); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; color: var(--text); }
 .login-title p { margin-top: 0.45rem; font-size: 1rem; color: var(--accent); }
@@ -159,8 +159,8 @@ html:has(.login-scene) { scrollbar-gutter: auto; background: #050302; }
 @media (max-width: 63.99rem) {
   .login-scene { --u: min(4.3vw, 30px); place-items: start center; padding: clamp(1rem, 6vh, 4rem) 1rem 0; background:
     var(--grain),
-    radial-gradient(120vw 60vh at 50% 88%, rgba(104, 52, 22, 0.66), rgba(56, 28, 12, 0.34) 45%, transparent 76%),
-    linear-gradient(20deg, #160c06 0%, #0b0604 45%, #040202 80%, #020101 100%); }
+    radial-gradient(120vw 60vh at 50% 88%, rgba(85, 63, 52, 0.66), rgba(45, 33, 27, 0.34) 45%, transparent 76%),
+    linear-gradient(20deg, #120e0b 0%, #090706 45%, #030202 80%, #020101 100%); }
   .login-figure { left: calc(50% - 13.8 * var(--u)); top: calc(100% - 2 * var(--u)); }
   .login-card { padding: 1.75rem 1.5rem 1.5rem; }
 }

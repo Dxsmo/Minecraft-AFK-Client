@@ -86,8 +86,10 @@ export function LoginPage() {
           </form>
         </div>
         <picture>
-          <source media="(max-width: 63.99rem)" srcSet="/welcome/desmodus-phone.webp" />
-          <img src="/welcome/desmodus.webp" alt="" className="login-figure" fetchPriority="high" />
+          <source media="(max-width: 63.99rem)" srcSet="/welcome/desmodus-phone-2160.webp" />
+          {/* 36 of the CSS units --u wide; large and high-resolution screens load the bigger file. */}
+          <img src="/welcome/desmodus-1944.webp" srcSet="/welcome/desmodus-1944.webp 1944w, /welcome/desmodus-3888.webp 3888w" sizes="min(81vw, 1944px)"
+            alt="" className="login-figure" fetchPriority="high" />
         </picture>
       </div>
     </div>
