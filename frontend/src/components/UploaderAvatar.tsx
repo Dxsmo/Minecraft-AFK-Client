@@ -5,8 +5,8 @@ export function UploaderAvatar({ userId, username, minecraftUsername }: {
 }) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const url = minecraftUsername ? `/api/users/${encodeURIComponent(userId)}/avatar?v=${encodeURIComponent(minecraftUsername)}` : null;
-  return <span className="uploader-avatar" role="img" aria-label={`Skin von ${username}`}
-    title={minecraftUsername ?? "Kein Minecraft-Name hinterlegt"}>
+  return <span className="uploader-avatar" role="img" aria-label={`${username}'s skin`}
+    title={minecraftUsername ?? "No Minecraft name set"}>
     {url && url !== failedUrl ? <img src={url} alt="" width="20" height="20" loading="lazy"
       referrerPolicy="no-referrer" onError={() => setFailedUrl(url)} /> :
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">

@@ -46,7 +46,7 @@ export function QuickActions({ accountId, homes, tpaNames, online, onCommand }: 
         setNames(result.names);
       } catch (err) {
         setNames(previous);
-        setError(err instanceof ApiError ? `Liste konnte nicht gespeichert werden: ${err.message}` : "Liste konnte nicht gespeichert werden.");
+        setError(err instanceof ApiError ? `The list could not be saved: ${err.message}` : "The list could not be saved.");
       }
     });
   }
@@ -55,16 +55,16 @@ export function QuickActions({ accountId, homes, tpaNames, online, onCommand }: 
     event.preventDefault();
     const name = draft.trim();
     if (!name) return;
-    if (!TPA_NAME.test(name)) { setError("Ungültiger Spielername (nur Buchstaben, Zahlen, _ . * -; max. 32 Zeichen)."); return; }
+    if (!TPA_NAME.test(name)) { setError("Invalid player name (only letters, numbers, _ . * -; at most 32 characters)."); return; }
     setError(null);
     setDraft("");
     if (names.some(existing => existing.toLowerCase() === name.toLowerCase())) return;
-    if (names.length >= MAX_TPA_NAMES) { setError(`Maximal ${MAX_TPA_NAMES} Spieler.`); return; }
+    if (names.length >= MAX_TPA_NAMES) { setError(`At most ${MAX_TPA_NAMES} players.`); return; }
     save([...names, name], names);
   }
 
   return (
-    <aside className="quick-actions" aria-label="Schnellbefehle">
+    <aside className="quick-actions" aria-label="Quick commands">
       <section className="quick-section" aria-labelledby="quick-homes">
         <h2 id="quick-homes" className="quick-heading"><QuickIcon name="home" />Homes</h2>
         {homes.length > 0 ? (
@@ -79,23 +79,23 @@ export function QuickActions({ accountId, homes, tpaNames, online, onCommand }: 
             ))}
           </ul>
         ) : (
-          <p className="quick-empty">{online ? "Homes werden nach dem Join per /homes geladen." : "Noch keine Homes bekannt. Sie werden beim nächsten Start geladen."}</p>
+          <p className="quick-empty">{online ? "Homes are loaded with /homes after joining." : "No homes known yet. They are loaded at the next start."}</p>
         )}
       </section>
 
       <section className="quick-section" aria-labelledby="quick-tpa">
         <h2 id="quick-tpa" className="quick-heading"><QuickIcon name="users" />TPA</h2>
         <form className="quick-add" onSubmit={add}>
-          <input value={draft} onChange={event => setDraft(event.target.value)} className="input" placeholder="Spieler…"
-            aria-label="Spielername hinzufügen" maxLength={32} autoCapitalize="none" autoCorrect="off" spellCheck={false} />
-          <button type="submit" className="quick-add-button" aria-label="Spieler hinzufügen" disabled={!draft.trim()}>+</button>
+          <input value={draft} onChange={event => setDraft(event.target.value)} className="input" placeholder="Player…"
+            aria-label="Add player name" maxLength={32} autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+          <button type="submit" className="quick-add-button" aria-label="Add player" disabled={!draft.trim()}>+</button>
         </form>
         {error && <p role="alert" className="quick-error">{error}</p>}
         {names.length > 0 && (
           <ul className="quick-list">
             {names.map(name => (
               <li key={name} className="quick-player">
-                <button type="button" className="quick-remove" aria-label={`${name} entfernen`} title="Aus der Liste entfernen"
+                <button type="button" className="quick-remove" aria-label={`Remove ${name}`} title="Remove from the list"
                   onClick={() => save(names.filter(entry => entry !== name), names)}>−</button>
                 <span className="quick-name" title={name}>{name}</span>
                 <button type="button" className="quick-chip" data-sent={sent === `tpa:${name}`} disabled={!online}

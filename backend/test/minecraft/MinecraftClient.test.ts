@@ -768,7 +768,7 @@ describe("MinecraftClient (isolated engine) state machine", () => {
     lastChild().stdin.write.mockClear(); events.length = 0;
     expect(client.sendCommand(command)).toBe(true);
     expect(lastChild().stdin.write).not.toHaveBeenCalled();
-    expect(events).toHaveLength(1); expect(events[0].message).toContain("Stars zu farmen");
+    expect(events).toHaveLength(1); expect(events[0].message).toContain("Farming stars");
   });
 
   it("intercepts only exact /desmo and prints all nine results without sending them to Minecraft", async () => {
@@ -792,9 +792,9 @@ describe("MinecraftClient (isolated engine) state machine", () => {
     expect(child.stdin.write).not.toHaveBeenCalled();
     expect(events).toHaveLength(1);
     expect(events[0].type).toBe('SYSTEM');
-    expect(events[0].message).toBe('Desmo: Verkaufsmultiplikatoren (9 Kategorien)\n\n' + entries.map(entry =>
-      `${entry.name}\n  Aktueller Multiplikator: ${entry.multiplier}\n  Fortschritt: ${entry.progress}`).join('\n\n'));
-    expect(events[0].message).toContain('\n\nLandwirtschaft\n  Aktueller Multiplikator: 1.6x\n  Fortschritt: 26,28M$/150M$ - 17%\n\n');
+    expect(events[0].message).toBe('Desmo: sell multipliers (9 categories)\n\n' + entries.map(entry =>
+      `${entry.name}\n  Current multiplier: ${entry.multiplier}\n  Progress: ${entry.progress}`).join('\n\n'));
+    expect(events[0].message).toContain('\n\nLandwirtschaft\n  Current multiplier: 1.6x\n  Progress: 26,28M$/150M$ - 17%\n\n');
     events.length = 0;
     child.send({ type: "sell_multipliers", entries: [{ name: "Fische", multiplier: "1x" }] }); await tick();
     expect(events).toHaveLength(1); expect(events[0].type).toBe("WARNING");

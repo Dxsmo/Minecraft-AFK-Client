@@ -75,7 +75,7 @@ export function useAccountConsole(accountId: string | undefined, renderLogs = tr
         pendingHistory = history; flush();
         if (account.live) setStatus(account.live);
         setHistoryError(null);
-      } catch { if (!cancelled) setHistoryError("Live-Konsole unterbrochen; Verlauf konnte nicht nachgeladen werden."); }
+      } catch { if (!cancelled) setHistoryError("The live console was interrupted and the history could not be reloaded."); }
       finally { refreshing = false; }
     }
     let receiptRefresh: ReturnType<typeof setTimeout> | undefined;
@@ -101,7 +101,7 @@ export function useAccountConsole(accountId: string | undefined, renderLogs = tr
           receivedHistory = true;
           pendingHistory = history.slice(-MAX_ACCOUNT_CONSOLE_LOGS); flush();
         }).catch(() => {
-          if (!cancelled && !receivedHistory) setHistoryError("Konsolenverlauf konnte nicht geladen werden. Bitte erneut versuchen.");
+          if (!cancelled && !receivedHistory) setHistoryError("The console history could not be loaded. Please try again.");
         });
     }, 1500);
 
@@ -118,7 +118,7 @@ export function useAccountConsole(accountId: string | undefined, renderLogs = tr
           setConnected(false);
           if (!opened || event?.code === 4401 || event?.code === 4403) void api.get("/auth/me").catch(() => undefined);
           if (event?.code === 4401 || event?.code === 4403) {
-            setHistoryError("Der Zugriff ist abgelaufen oder wurde entzogen. Bitte den Account erneut öffnen."); return;
+            setHistoryError("Access has expired or was removed. Please open the account again."); return;
           }
           retryTimer = setTimeout(connect, 3000);
         }

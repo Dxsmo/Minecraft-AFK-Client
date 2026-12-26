@@ -47,7 +47,7 @@ it("resumes physics and movement after a respawn without follow-up position/heal
   await new Promise(resolve => setTimeout(resolve, 1500));
   const frozenAt = moves.length;
   bot.entity.velocity.x = 0.6; // a hit
-  await vi.waitFor(() => expect(events.some(event => String(event.message ?? "").startsWith("Physik stand still"))).toBe(true), { timeout: 9000 });
+  await vi.waitFor(() => expect(events.some(event => String(event.message ?? "").startsWith("Physics had stopped"))).toBe(true), { timeout: 9000 });
   await vi.waitFor(() => expect(bot.entity.position.x).toBeGreaterThan(0.6), { timeout: 3000 });
   expect(bot.isAlive).toBe(true);
   expect(moves.length).toBeGreaterThan(frozenAt);

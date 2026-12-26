@@ -86,7 +86,7 @@ async function main(): Promise<void> {
     const advertised = await discoverBedrockServer(config.host, config.port || 19132, Math.min(CONNECT_TIMEOUT_MS, 5000));
     selected = selectBedrockVersion(advertised, version);
     const selectedVersion = selected.version;
-    if (selected.negotiating) emit({ type: "warning", message: `Bedrock: Server meldet ${advertised.version} (Protokoll ${advertised.protocol}); dafür fehlen noch Protokolldaten. Versuche die unterstützte Version ${selectedVersion} (Protokoll ${selected.protocol}). Der Server muss diese Version akzeptieren.` });
+    if (selected.negotiating) emit({ type: "warning", message: `Bedrock: the server reports ${advertised.version} (protocol ${advertised.protocol}), which is not supported yet. Trying the supported version ${selectedVersion} (protocol ${selected.protocol}). The server has to accept this version.` });
     emit({ type: "behavior_log", message: `Bedrock: Server protocol ${advertised.protocol}; using client version ${selectedVersion}${version ? " (configured)" : " (auto)"}` });
     progress.advance("authentication");
     emit({ type: "behavior_log", message: "Bedrock: Server discovered; authenticating Microsoft/Xbox session" });
@@ -188,7 +188,7 @@ async function main(): Promise<void> {
   installTolerantItems((client as unknown as BedrockDecodeClient).deserializer, (id, reason) => {
     if (unreadableItems.has(id)) return; // Once per item type and connection.
     unreadableItems.add(id);
-    emit({ type: "behavior_log", message: `Bedrock: Zusatzdaten von ${behavior.autoButton.itemName(id)} sind nicht lesbar (${reason}); das Item wird trotzdem normal verwendet` });
+    emit({ type: "behavior_log", message: `Bedrock: extra data of ${behavior.autoButton.itemName(id)} cannot be read (${reason}); the item is used normally anyway` });
   });
 
   // --- Lifecycle events ---

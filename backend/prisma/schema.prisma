@@ -62,6 +62,13 @@ model User {
   dashboardPreferences String?
   // Explicit website announcements only; independent of app/build versions.
   lastSeenWebsiteUpdate String?
+  // Two-factor authentication (TOTP); active once totpEnabledAt is set.
+  totpSecret    String?
+  totpEnabledAt DateTime?
+  // Last accepted time step: every code works only once.
+  totpLastStep  Int?
+  // JSON list of SHA-256 hashes of the unused recovery codes.
+  recoveryCodes String    @default("[]")
 
   sessions              Session[]
   assignments           UserMinecraftAccount[]

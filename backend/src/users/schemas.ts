@@ -2,7 +2,7 @@ import { z } from "zod";
 
 export const minecraftUsernameSchema = z.preprocess(
   (value) => typeof value === "string" && !value.trim() ? null : value,
-  z.string().trim().min(3).max(16).regex(/^[a-zA-Z0-9_]+$/, "Minecraft-Namen dürfen nur Buchstaben, Zahlen und _ enthalten").nullable(),
+  z.string().trim().min(3).max(16).regex(/^[a-zA-Z0-9_]+$/, "Minecraft names may only contain letters, numbers and _").nullable(),
 );
 
 export const createUserSchema = z.object({

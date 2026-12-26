@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useAuth } from "../lib/useAuth";
 import { api, ApiError } from "../lib/api";
+import { TwoFactorSettings } from "../components/TwoFactorSettings";
 
 export function SettingsPage() {
   const { user, refresh } = useAuth();
@@ -88,6 +89,8 @@ export function SettingsPage() {
           {saving ? "Saving…" : "Update password"}
         </button>
       </form>
+
+      {user && <TwoFactorSettings />}
     </div>
   );
 }

@@ -8,7 +8,7 @@ const SYSTEMS: [RegExp, string][] = [
 ];
 
 export function deviceLabel(userAgent: string | null): string {
-  if (!userAgent) return "Unbekannt";
+  if (!userAgent) return "Unknown";
   const find = (list: [RegExp, string][]) => list.find(([pattern]) => pattern.test(userAgent))?.[1];
-  return [find(BROWSERS), find(SYSTEMS)].filter(Boolean).join(" · ") || "Unbekannt";
+  return [find(BROWSERS), find(SYSTEMS)].filter(Boolean).join(" · ") || "Unknown";
 }

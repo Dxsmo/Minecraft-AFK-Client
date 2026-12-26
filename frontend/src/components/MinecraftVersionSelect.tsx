@@ -35,15 +35,15 @@ export function MinecraftVersionSelect({ edition, value, onChange, disabled = fa
       onChange={event => onChange(event.target.value)}
       className="input"
     >
-      <option value={AUTO_DETECT_VERSION}>{loading ? "Versionen werden geladen…" : recommended ? "Auto-detect (recommended)" : "Auto-detect"}</option>
+      <option value={AUTO_DETECT_VERSION}>{loading ? "Loading versions…" : recommended ? "Auto-detect (recommended)" : "Auto-detect"}</option>
       {value && !versions.includes(value) && <option value={value} disabled>
-        {value}{loading ? "" : " (nicht unterstützt)"}
+        {value}{loading ? "" : " (not supported)"}
       </option>}
       {versions.map(version => <option key={version} value={version}>{version}</option>)}
     </select>
     {error && <p role="alert" className="mt-1 text-xs">
-      Versionsliste konnte nicht geladen werden.{" "}
-      <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Erneut laden</button>
+      The version list could not be loaded.{" "}
+      <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Reload</button>
     </p>}
   </>;
 }

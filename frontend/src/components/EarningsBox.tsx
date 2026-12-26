@@ -5,9 +5,9 @@ import type { EarningsHistory as History } from "../lib/types";
 
 type Range = "1h" | "6h" | "24h";
 interface Earnings { last5m: number; last1h: number; last24h: number }
-const moneyFormatter = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 });
-const axisFormatter = new Intl.NumberFormat("de-DE", { notation: "compact", maximumFractionDigits: 1 });
-const timeFormatter = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit" });
+const moneyFormatter = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const axisFormatter = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+const timeFormatter = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 const money = (amount: number) => `$${moneyFormatter.format(amount)}`;
 const time = (at: string | number) => timeFormatter.format(new Date(at));
 
@@ -46,21 +46,21 @@ export function EarningsBox({ accountId, onExpandedChange }: { accountId: string
           ))}
         </div>
         <button type="button" onClick={() => changeExpanded(!expanded)} aria-expanded={expanded} aria-controls={panelId}
-          aria-label={expanded ? "Verkaufsgraph einklappen" : "Verkaufsgraph ausklappen"}
+          aria-label={expanded ? "Collapse sales graph" : "Expand sales graph"}
           className="earnings-toggle flex items-center gap-1 rounded-md px-1 py-1 transition-colors hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2"
           style={{ color: "var(--text-muted)" }}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"
             className={`transition-transform duration-200 ${expanded ? "rotate-90" : ""}`}><path d="m9 6 6 6-6 6" /></svg>
-          Verlauf
+          History
         </button>
       </div>
       <div id={panelId} className="earnings-details" data-expanded={expanded} aria-hidden={!expanded} inert={!expanded}>
         <div className="earnings-details-clip">
           {hasOpened && <div className="earnings-details-content" style={{ borderColor: "var(--border)" }}>
             <div className="earnings-toolbar">
-              <p style={{ color: "var(--text-muted)" }}>Verkaufsverlauf</p>
-              <div className="flex gap-1 rounded-lg p-0.5" role="group" aria-label="Zeitraum" style={{ background: "var(--surface)" }}>
-                {([['1h', '1 Stunde'], ['6h', '6 Stunden'], ['24h', '24 Stunden']] as const).map(([value, label]) => (
+              <p style={{ color: "var(--text-muted)" }}>Sales history</p>
+              <div className="flex gap-1 rounded-lg p-0.5" role="group" aria-label="Period" style={{ background: "var(--surface)" }}>
+                {([['1h', '1 hour'], ['6h', '6 hours'], ['24h', '24 hours']] as const).map(([value, label]) => (
                   <button type="button" key={value} aria-label={label} aria-pressed={range === value} onClick={() => setRange(value)}
                     className={`rounded-md px-2 py-0.5 transition-colors ${range === value ? "bg-white/10" : "hover:bg-white/5"}`}
                     style={{ color: range === value ? "var(--text)" : "var(--text-subtle)" }}>{value.replace("h", " h")}</button>
@@ -112,7 +112,7 @@ function EarningsGraph({ accountId, range }: { accountId: string; range: Range }
   if (!history) return <div className="earnings-chart">
     <div className="earnings-chart-meta" aria-hidden="true" />
     <div className="earnings-chart-loading" role="status" style={{ color: "var(--text-subtle)" }}>
-      {error ? "Verkaufsverlauf konnte nicht geladen werden. Erneuter Versuch folgt." : "Verkaufsverlauf wird geladen…"}
+      {error ? "The sales history could not be loaded. Trying again soon." : "Loading sales history…"}
     </div>
     <p className="earnings-chart-footer" aria-hidden="true">&nbsp;</p>
   </div>;
@@ -128,11 +128,11 @@ function EarningsGraph({ accountId, range }: { accountId: string; range: Range }
 
   return <div className="earnings-chart">
     <div className="earnings-chart-meta tabular-nums" style={{ color: "var(--text-muted)" }}>
-      <span aria-live="polite">{active ? `${time(active.at)}–${time(new Date(active.at).getTime() + history.bucketMs)} · ${money(active.amount)}` : `Verkäufe pro ${interval} Minuten`}</span>
-      <span>Gesamt <strong style={{ color: "var(--text)" }}>{money(history.total)}</strong></span>
+      <span aria-live="polite">{active ? `${time(active.at)}–${time(new Date(active.at).getTime() + history.bucketMs)} · ${money(active.amount)}` : `Sales per ${interval} minutes`}</span>
+      <span>Total <strong style={{ color: "var(--text)" }}>{money(history.total)}</strong></span>
     </div>
     <svg ref={svgRef} style={{ outlineColor: "var(--accent)" }} className="earnings-chart-svg rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2" viewBox={`0 0 ${width} ${height}`}
-      role="img" tabIndex={0} aria-label={`Verkaufsgraph der letzten ${range === "1h" ? "Stunde" : range === "6h" ? "6 Stunden" : "24 Stunden"}. Gesamt ${money(history.total)}.`}
+      role="img" tabIndex={0} aria-label={`Sales graph of the last ${range === "1h" ? "hour" : range === "6h" ? "6 hours" : "24 hours"}. Total ${money(history.total)}.`}
       aria-describedby={hintId} onPointerLeave={event => { if (event.pointerType !== "touch") setSelected(null); }} onBlur={() => setSelected(null)}
       onPointerMove={selectFromPointer} onPointerDown={selectFromPointer}
       onKeyDown={event => {
@@ -146,11 +146,11 @@ function EarningsGraph({ accountId, range }: { accountId: string; range: Range }
         <line x1={x(selected)} x2={x(selected)} y1={top} y2={top + plotHeight} stroke="var(--text-muted)" strokeDasharray="3 4" />
         <circle cx={x(selected)} cy={y(active.amount)} r="4" fill="var(--accent)" stroke="var(--bg)" strokeWidth="2" />
       </g>}
-      {history.total === 0 && <text x={left + plotWidth / 2} y={top + plotHeight / 2} textAnchor="middle" fill="var(--text-subtle)" fontSize="12">Keine Verkäufe in diesem Zeitraum</text>}
+      {history.total === 0 && <text x={left + plotWidth / 2} y={top + plotHeight / 2} textAnchor="middle" fill="var(--text-subtle)" fontSize="12">No sales in this period</text>}
     </svg>
-    <p className="earnings-chart-footer" style={{ color: "var(--text-subtle)" }}>Abgeschlossene Intervalle · Aktualisierung alle 5 Minuten</p>
-    <p id={hintId} className="sr-only">Einzelne Zeiträume mit dem Zeiger oder den Pfeiltasten auswählen.</p>
-    {error && <p className="mt-1 text-[11px]" role="status" style={{ color: "var(--text-subtle)" }}>Aktualisierung fehlgeschlagen. Der letzte Stand wird angezeigt.</p>}
+    <p className="earnings-chart-footer" style={{ color: "var(--text-subtle)" }}>Completed intervals · updates every 5 minutes</p>
+    <p id={hintId} className="sr-only">Select single intervals with the pointer or the arrow keys.</p>
+    {error && <p className="mt-1 text-[11px]" role="status" style={{ color: "var(--text-subtle)" }}>The update failed. Showing the latest known data.</p>}
   </div>;
 }
 

@@ -29,9 +29,9 @@ export function startPhysicsWatchdog(bot: Bot, log: (message: string) => void, c
     if (alive && !life.isAlive && now - lastRespawn > 2000) life.isAlive = true;
     if (!alive || now - lastTick < 5000 || now - resumedAt < 30_000) return;
     resumedAt = now;
-    const ago = (at: number) => (at ? `${((now - at) / 1000).toFixed(0)}s` : "nie");
-    log(`Physik stand still (letzte Server-Position vor ${ago(lastPosition)}, Respawn vor ${ago(lastRespawn)}, Lebenspunkte-Update vor ${ago(lastHealth)}`
-      + `${(bot as { vehicle?: unknown }).vehicle ? ", sitzt in einem Fahrzeug" : ""}); Wasserströmung und Rückstoß wieder aktiv`);
+    const ago = (at: number) => (at ? `${((now - at) / 1000).toFixed(0)}s ago` : "never");
+    log(`Physics had stopped (last server position ${ago(lastPosition)}, respawn ${ago(lastRespawn)}, health update ${ago(lastHealth)}`
+      + `${(bot as { vehicle?: unknown }).vehicle ? ", sitting in a vehicle" : ""}); water currents and knockback work again`);
     // Run Mineflayer's own position handler with a relative zero move.
     const write = client.write;
     client.write = (name: string, params: object) => { if (name !== "teleport_confirm") write.call(client, name, params); };

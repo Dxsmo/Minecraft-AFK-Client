@@ -123,7 +123,7 @@ export class SystemMonitor {
     };
     const processes: ProcessUsage[] = [];
     const own = usage(process.pid);
-    if (own) processes.push({ id: null, name: "Website & Steuerung", edition: null, ...own });
+    if (own) processes.push({ id: null, name: "Website & control", edition: null, ...own });
     for (const bot of bots) {
       const entry = usage(bot.pid);
       if (entry) processes.push({ id: bot.id, name: bot.name, edition: bot.edition, ...entry });

@@ -153,7 +153,7 @@ export function installBedrockPacketFilter(
     try {
       const header = unsignedVarint(packet, 0);
       name = names[header.value & 0x3ff];
-      if (!name || !usedPackets.has(name)) { onSkipped(name ?? "unbekannt"); return; }
+      if (!name || !usedPackets.has(name)) { onSkipped(name ?? "unknown"); return; }
       const own = localEntityId();
       if (own !== null && ownEntityPackets.has(name) && unsignedVarint64(packet, header.size) !== own) { onSkipped(name); return; }
     } catch { /* Malformed packets keep their normal error handling. */ }
@@ -206,10 +206,10 @@ export class BedrockPacketRecovery {
   recover(error: unknown): boolean {
     if (error instanceof BedrockPacketReadError && this.isSpawned() && (!error.packetName || !usedPackets.has(error.packetName))) {
       // Length-prefixed in its batch: skipping it never misaligns the next packet.
-      const name = error.packetName ?? "unbekannt";
+      const name = error.packetName ?? "unknown";
       if (!this.unusedWarned.has(name)) {
         this.unusedWarned.add(name);
-        this.warn(`Bedrock: Paket ${name} vom Server konnte nicht gelesen werden und wird ignoriert (wird vom Bot nicht gebraucht); ${error.message}`);
+        this.warn(`Bedrock: packet ${name} from the server could not be read and is ignored (the bot does not need it); ${error.message}`);
       }
       return true;
     }
@@ -225,7 +225,7 @@ export class BedrockPacketRecovery {
     if (Date.now() - lastWarning >= 600_000) {
       if (inventoryError) this.lastInventoryWarningAt = Date.now();
       else this.lastWarningAt = Date.now();
-      this.warn(`Bedrock: ungültiges NBT-Paket verworfen; Verbindung wird weiter verarbeitet; ${error.message}; verworfen insgesamt ${this.skipped}${inventoryError ? "; AutoSell wartet auf vollständige Inventardaten" : ""}`);
+      this.warn(`Bedrock: invalid NBT packet dropped; the connection goes on; ${error.message}; ${this.skipped} dropped in total${inventoryError ? "; AutoSell waits for complete inventory data" : ""}`);
     }
     return true;
   }

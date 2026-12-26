@@ -29,7 +29,7 @@ export default async function notesRoutes(app: FastifyInstance) {
   app.post("/api/notes/:id/access/lookup", { preHandler: app.requireCsrf, config: { rateLimit: accessLookupRateLimit } }, async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!await prisma.note.findFirst({ where: { id, ownerId: req.session!.user.id }, select: { id: true } }))
-      return reply.code(404).send({ error: "Nur der Ersteller kann Zugriffsrechte ändern" });
+      return reply.code(404).send({ error: "Only the creator can change access" });
     const body = parseOrReject(accessLookupSchema, req.body, reply);
     if (!body) return;
     const user = await findAccessUser(body.username);
@@ -40,7 +40,7 @@ export default async function notesRoutes(app: FastifyInstance) {
   app.get("/api/notes/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
     const note = await prisma.note.findFirst({ where: { id, ...visibleTo(req.session!.user.id) }, select: { ...summarySelect, content: true } });
-    if (!note) return reply.code(404).send({ error: "Notiz nicht gefunden" });
+    if (!note) return reply.code(404).send({ error: "Note not found" });
     return { ...present(note, req.session!.user.id), content: JSON.parse(note.content) };
   });
 
@@ -64,10 +64,10 @@ export default async function notesRoutes(app: FastifyInstance) {
       const note = await tx.note.findFirst({ where: { id, ...visibleTo(userId) }, select: summarySelect });
       return { changed: changed.count === 1, note };
     });
-    if (!result.note) return reply.code(404).send({ error: "Notiz nicht gefunden" });
+    if (!result.note) return reply.code(404).send({ error: "Note not found" });
     const note = present(result.note, userId);
-    if (!note.canWrite) return reply.code(403).send({ error: "Du hast nur Leserechte für diese Notiz" });
-    if (!result.changed) return reply.code(409).send({ error: "Diese Notiz wurde inzwischen geändert. Deine Änderungen wurden nicht überschrieben." });
+    if (!note.canWrite) return reply.code(403).send({ error: "You can only read this note" });
+    if (!result.changed) return reply.code(409).send({ error: "This note was changed in the meantime. Your changes were not lost." });
     return reply.send(note);
   });
 
@@ -84,8 +84,8 @@ export default async function notesRoutes(app: FastifyInstance) {
       if (body.users.length) await tx.noteGrant.createMany({ data: body.users.map((grant) => ({ noteId: id, ...grant })) });
       return tx.noteGrant.findMany({ where: { noteId: id }, select: { userId: true, canWrite: true, user: { select: ownerSelect } } });
     });
-    if (result === "missing") return reply.code(404).send({ error: "Nur der Ersteller kann Zugriffsrechte ändern" });
-    if (result === "invalid") return reply.code(400).send({ error: "Ungültige Nutzerauswahl" });
+    if (result === "missing") return reply.code(404).send({ error: "Only the creator can change access" });
+    if (result === "invalid") return reply.code(400).send({ error: "Invalid selection of users" });
     await recordAuditLog({ userId, action: "NOTE_ACCESS_UPDATE", targetType: "Note", targetId: id, details: { users: body.users } });
     return reply.send(result);
   });
@@ -93,7 +93,7 @@ export default async function notesRoutes(app: FastifyInstance) {
   app.delete("/api/notes/:id", { preHandler: app.requireCsrf }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const result = await prisma.note.deleteMany({ where: { id, ownerId: req.session!.user.id } });
-    if (!result.count) return reply.code(404).send({ error: "Nur der Ersteller kann diese Notiz löschen" });
+    if (!result.count) return reply.code(404).send({ error: "Only the creator can delete this note" });
     await recordAuditLog({ userId: req.session!.user.id, action: "NOTE_DELETE", targetType: "Note", targetId: id });
     return reply.code(204).send();
   });

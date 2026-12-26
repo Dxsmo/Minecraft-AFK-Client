@@ -153,7 +153,7 @@ export function AccountDetailPage() {
   async function submitCommand(text: string): Promise<boolean> {
     if (!id) return false;
     if (!/^\/[^\s\p{Cc}][^\p{Cc}]*$/u.test(text)) {
-      setCommandError("Nur Slash-Befehle mit / am Anfang sind erlaubt.");
+      setCommandError("Only slash commands starting with / are allowed.");
       return false;
     }
     const requestAccount = id;
@@ -167,7 +167,7 @@ export function AccountDetailPage() {
       return true;
     } catch (err) {
       if (accountIdRef.current === requestAccount) setCommandError(
-        err instanceof ApiError ? `Command konnte nicht gesendet werden: ${err.message}` : "Command konnte nicht gesendet werden. Bitte erneut versuchen.",
+        err instanceof ApiError ? `The command could not be sent: ${err.message}` : "The command could not be sent. Please try again.",
       );
       return false;
     }
@@ -248,7 +248,7 @@ export function AccountDetailPage() {
             onClick={() => void handleCleanSpawner()}
             className="desktop-only btn btn-ghost btn-sm"
             disabled={liveStatus !== "ONLINE" || !account.spawnerEnabled}
-            title={account.spawnerEnabled ? "Entleert den Spawner jetzt einmal komplett" : "Spawner-Entleerer ist in den Einstellungen deaktiviert"}
+            title={account.spawnerEnabled ? "Empties the spawner completely once, right now" : "The spawner emptier is turned off in the settings"}
           >
             Clean spawner
           </button>
@@ -317,7 +317,7 @@ export function AccountDetailPage() {
         </button>
         <button className="tab-btn" data-active={tab === "settings"} onClick={() => setTab("settings")}>
           <TabIcon name="settings" />
-          Einstellungen
+          Settings
         </button>
       </div>
 
@@ -337,7 +337,7 @@ export function AccountDetailPage() {
               onChange={(e) => setCommand(e.target.value)}
               placeholder="/gamemode creative"
               className="input font-mono"
-              aria-label="Slash-Befehl"
+              aria-label="Slash command"
               maxLength={256}
               autoCapitalize="none"
               autoCorrect="off"

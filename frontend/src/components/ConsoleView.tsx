@@ -102,7 +102,7 @@ export const ConsoleView = memo(function ConsoleView({ logs, className = "h-[440
           following.current = element.scrollHeight - element.scrollTop - element.clientHeight < 48;
         }
       }}
-      role="log" aria-label="Account-Konsole" aria-live="off" tabIndex={0} data-log-count={logs.length} data-last-log-id={logs.at(-1)?.id}>
+      role="log" aria-label="Account console" aria-live="off" tabIndex={0} data-log-count={logs.length} data-last-log-id={logs.at(-1)?.id}>
       {logs.length === 0 && (
         <p style={{ color: "#52525b" }}>No console output yet. Start the client to see live output.</p>
       )}

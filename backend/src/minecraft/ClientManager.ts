@@ -80,6 +80,9 @@ export class ClientManager {
   /** Loads all accounts from the DB and registers a client for each, then
    * auto-connects the ones that were running before the process/host restarted. */
   async loadAll(): Promise<void> {
+    // Accounts of disabled users never come back up on their own.
+    const { count: disabled } = await prisma.minecraftAccount.updateMany({ where: { autoStart: true, createdBy: { status: "DISABLED" } }, data: { autoStart: false } });
+    if (disabled) logger.info({ count: disabled }, "Accounts of disabled users stay offline");
     const accounts = await prisma.minecraftAccount.findMany();
     await prisma.minecraftAccount.updateMany({ where: { status: { not: "OFFLINE" } }, data: { status: "OFFLINE" } });
     for (const account of accounts) {
@@ -208,6 +211,20 @@ export class ClientManager {
     this.persistAutoStart(accountId, false);
     client.disconnect();
     return true;
+  }
+
+  /** Stops every account a disabled user uploaded; returns how many were running. */
+  async stopAccountsOf(userId: string): Promise<number> {
+    const accounts = await prisma.minecraftAccount.findMany({ where: { createdById: userId }, select: { id: true } });
+    await prisma.minecraftAccount.updateMany({ where: { createdById: userId }, data: { autoStart: false } });
+    let stopped = 0;
+    for (const { id } of accounts) {
+      const client = this.clients.get(id);
+      if (!client) continue;
+      if (client.getStatus().status !== "OFFLINE") stopped++;
+      client.disconnect(); // Also cancels a restart or reconnect that is still waiting.
+    }
+    return stopped;
   }
 
   async restart(accountId: string): Promise<boolean> {

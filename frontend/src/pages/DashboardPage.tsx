@@ -119,7 +119,7 @@ export function DashboardPage() {
       const id = uploaderKey(account);
       // Preserve legacy accounts and uploads whose creator was deleted, as
       // well as creators added between the two dashboard requests.
-      if (!groups.has(id)) groups.set(id, { id, username: account.createdBy?.username ?? "Ohne Uploader",
+      if (!groups.has(id)) groups.set(id, { id, username: account.createdBy?.username ?? "No uploader",
         minecraftUsername: account.createdBy?.minecraftUsername ?? null, accounts: [] });
       groups.get(id)!.accounts.push(account);
     }
@@ -231,9 +231,9 @@ export function DashboardPage() {
 
       {error && <p className="alert-error">{error}</p>}
       {profile.error && <div className="alert-error" role="alert">{profile.error}
-        <button type="button" className="btn btn-ghost btn-sm ml-2" onClick={profile.retry}>Erneut versuchen</button>
+        <button type="button" className="btn btn-ghost btn-sm ml-2" onClick={profile.retry}>Try again</button>
       </div>}
-      {profile.saving && <p role="status" className="text-sm" style={{ color: "var(--text-muted)" }}>Ansicht wird gespeichert…</p>}
+      {profile.saving && <p role="status" className="text-sm" style={{ color: "var(--text-muted)" }}>Saving view…</p>}
 
       {accounts === null || preferences === null || (isAdmin && uploaders === null) ? (
         <div className="card p-10 text-center text-sm" style={{ color: "var(--text-subtle)" }}>
@@ -355,7 +355,7 @@ const AccountCard = memo(function AccountCard({ account, compact, live, index, t
           </button>
           <button type="button" className="account-details-toggle btn btn-ghost btn-sm"
             aria-expanded={expanded} aria-controls={detailsId}
-            aria-label={expanded ? "Verkaufsdetails einklappen" : "Verkaufsdetails ausklappen"}
+            aria-label={expanded ? "Collapse sales details" : "Expand sales details"}
             onClick={() => setExpandedId(current => current === account.id ? null : account.id)}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"
               style={{ transform: expanded ? "rotate(90deg)" : undefined, transition: "transform 300ms ease" }}><path d="m9 6 6 6-6 6" /></svg>
@@ -447,11 +447,11 @@ const AccountCard = memo(function AccountCard({ account, compact, live, index, t
               {account.minecraftVersion ? ` · ${account.minecraftVersion}` : " · auto"}
             </p>
             <p className="account-last-sale text-[11px]" style={{ color: "var(--text-muted)" }}
-              title={!isBlurred && account.lastSellAt ? new Date(account.lastSellAt).toLocaleString("de-DE") : undefined}>
-              Letzter Verkauf: <span className="whitespace-nowrap tabular-nums">{age}</span>
+              title={!isBlurred && account.lastSellAt ? new Date(account.lastSellAt).toLocaleString("en-GB") : undefined}>
+              Last sale: <span className="whitespace-nowrap tabular-nums">{age}</span>
             </p>
             <p className="account-created-by truncate text-[10px]" style={{ color: "var(--text-subtle)" }}>
-              Erstellt von <span style={{ color: "var(--text-muted)" }}>{account.createdBy?.username ?? "unbekannt"}</span>
+              Created by <span style={{ color: "var(--text-muted)" }}>{account.createdBy?.username ?? "unknown"}</span>
             </p>
           </div>
           <AccountSellPreview accountId={account.id} active={expanded} blurred={isBlurred} />
@@ -463,16 +463,16 @@ const AccountCard = memo(function AccountCard({ account, compact, live, index, t
 
 /** Age of the most recent confirmed sale, including accounts currently offline. */
 function saleAge(timestamp: string | null, now: number): string {
-  if (!timestamp || !Number.isFinite(Date.parse(timestamp))) return "noch keiner";
+  if (!timestamp || !Number.isFinite(Date.parse(timestamp))) return "none yet";
   const seconds = Math.max(0, Math.floor((now - Date.parse(timestamp)) / 30_000) * 30);
-  if (seconds < 30) return "gerade eben";
-  if (seconds < 60) return `${seconds} Sek.`;
+  if (seconds < 30) return "just now";
+  if (seconds < 60) return `${seconds} sec`;
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes} Min.${seconds % 60 ? " 30 Sek." : ""}`;
+  if (minutes < 60) return `${minutes} min${seconds % 60 ? " 30 sec" : ""}`;
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} Std.${minutes % 60 ? ` ${minutes % 60} Min.` : ""}`;
+  if (hours < 24) return `${hours} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`;
   const days = Math.floor(hours / 24);
-  return `${days} ${days === 1 ? "Tag" : "Tage"}${hours % 24 ? ` ${hours % 24} Std.` : ""}`;
+  return `${days} ${days === 1 ? "day" : "days"}${hours % 24 ? ` ${hours % 24} h` : ""}`;
 }
 
 /** Inline, debounced-autosave note line for an account (no save button). */

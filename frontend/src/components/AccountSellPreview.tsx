@@ -3,8 +3,8 @@ import { api } from "../lib/api";
 import type { EarningsHistory } from "../lib/types";
 
 const intervalMs = 5 * 60_000;
-const money = (amount: number) => `$${(Math.round(amount / 1000) * 1000).toLocaleString("de-DE", { maximumFractionDigits: 0 })}`;
-const time = (at: string) => new Date(at).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+const money = (amount: number) => `$${(Math.round(amount / 1000) * 1000).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+const time = (at: string) => new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 /** Fetch only while open; preserve a completed interval's data across quick hovers. */
 export function AccountSellPreview({ accountId, active, blurred }: { accountId: string; active: boolean; blurred: boolean }) {
@@ -60,9 +60,9 @@ export function AccountSellPreview({ accountId, active, blurred }: { accountId: 
   const area = points.length ? `${x(0)},${y(0)} ${line} ${x(points.length - 1)},${y(0)}` : "";
 
   return <div ref={chart} className="account-sell-preview min-w-0">
-    <p className="mb-1 text-[10px]" style={{ color: "var(--text-subtle)" }}>Verkäufe · letzte 30 Minuten</p>
+    <p className="mb-1 text-[10px]" style={{ color: "var(--text-subtle)" }}>Sales · last 30 minutes</p>
     {history ? <svg viewBox={`0 0 ${width} ${height}`} width="100%" height={height} role="img"
-      aria-label="Verkaufsgraph der letzten 30 Minuten in 5-Minuten-Intervallen">
+      aria-label="Sales graph of the last 30 minutes in 5-minute intervals">
       <defs><linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
         <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.18" />
         <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.015" />
@@ -79,8 +79,8 @@ export function AccountSellPreview({ accountId, active, blurred }: { accountId: 
         <text x={x(index)} y={height - 5} textAnchor="middle" fontSize="9" fill="var(--text-subtle)">{time(point.at)}</text>
       </g>)}
     </svg> : <div className="flex h-20 items-center justify-center text-[10px]" role="status" style={{ color: "var(--text-subtle)" }}>
-      {error ? "Verkaufsverlauf konnte nicht geladen werden." : "Verkaufsverlauf wird geladen…"}
+      {error ? "The sales history could not be loaded." : "Loading sales history…"}
     </div>}
-    {history && error && <p className="text-[10px]" style={{ color: "var(--text-subtle)" }}>Letzter Stand · Aktualisierung fehlgeschlagen</p>}
+    {history && error && <p className="text-[10px]" style={{ color: "var(--text-subtle)" }}>Latest known data · update failed</p>}
   </div>;
 }

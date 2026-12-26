@@ -13,7 +13,7 @@ import { importSessionLogins, pruneLoginEvents } from "./security/loginEvents.js
 import { flushConsoleLogs } from "./logging/consoleLogService.js";
 import { flushSellEarnings } from "./minecraft/earningPersistence.js";
 import { initializeDatabase } from "./database/prisma.js";
-import { systemMonitor } from "./system/instance.js";
+import { backups, systemMonitor } from "./system/instance.js";
 
 const SESSION_PRUNE_INTERVAL_MS = 60 * 60 * 1000; // hourly
 
@@ -37,6 +37,7 @@ async function main() {
   const app = await buildApp();
   const autoPay = new AutoPayScheduler(delayMs => clientManager.autoPay(delayMs));
   systemMonitor.start();
+  backups.start();
   autoPay.start();
 
   const pruneInterval = setInterval(() => {
@@ -55,6 +56,7 @@ async function main() {
     logger.info({ signal }, "Shutting down gracefully...");
     clearInterval(pruneInterval);
     systemMonitor.stop();
+    backups.stop();
     autoPay.stop();
     await clientManager.shutdownAll();
     await app.close();

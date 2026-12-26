@@ -171,7 +171,7 @@ export class BehaviorState {
   enqueueChat(text: string): void {
     const trimmed = text.trim();
     if (!trimmed) return;
-    if (this.manualQueue.length >= 32) { emit({ type: "warning", message: "Befehlswarteschlange voll" }); return; }
+    if (this.manualQueue.length >= 32) { emit({ type: "warning", message: "Command queue is full" }); return; }
     this.manualQueue.push({ kind: "command", text: trimmed });
   }
   enqueueCleanSpawner(): void {

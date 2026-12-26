@@ -58,14 +58,14 @@ describe("Minecraft automation", () => {
     const f = fixture(); await f.engine.spawned();
     vi.mocked(f.game.chat).mockRejectedValueOnce(new Error("deadline_exceeded"));
     f.engine.enqueue("chat", "/home base"); await f.engine.tick(); await f.engine.tick();
-    expect(f.emit).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("Befehl /home base fehlgeschlagen") }));
+    expect(f.emit).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("Command /home base failed") }));
     expect(f.game.chat).toHaveBeenCalledTimes(1);
   });
 
   it("reads all nine /desmo categories and closes the matching menu", async () => {
     const f = fixture(); await f.engine.spawned(); f.advance(2000); f.engine.enqueue("read_sell_multipliers"); await f.engine.tick();
     expect(f.game.chat).toHaveBeenCalledWith("/sellmulti");
-    f.inventory({ menuId: "multi", title: "SELL MULTI", containerSlots: Array.from({ length: 9 }, (_, i) => i), slots: Array.from({ length: 9 }, (_, i) => ({ ...slot(i), displayName: `Category ${i}`, tooltipLines: ["Aktueller Multiplikator: 2x", "Fortschritt: 50$/100$ - 50%"] })) });
+    f.inventory({ menuId: "multi", title: "SELL MULTI", containerSlots: Array.from({ length: 9 }, (_, i) => i), slots: Array.from({ length: 9 }, (_, i) => ({ ...slot(i), displayName: `Category ${i}`, tooltipLines: ["Current multiplier: 2x", "Progress: 50$/100$ - 50%"] })) });
     await f.engine.tick(); expect(f.game.close).toHaveBeenCalledWith("multi");
     expect(f.emit).toHaveBeenCalledWith({ type: "sell_multipliers", entries: expect.arrayContaining([expect.objectContaining({ multiplier: "2x", progress: "50$/100$ - 50%" })]) });
     expect(f.emit.mock.calls[0][0].entries).toHaveLength(9);
@@ -95,7 +95,7 @@ describe("Minecraft automation", () => {
     expect(f.game.click).toHaveBeenLastCalledWith("spawner", 36, "left");
     f.inventory(spawnerMenu([])); f.advance(300); await f.engine.tick();
     expect(f.game.close).toHaveBeenCalledExactlyOnceWith("spawner");
-    expect(f.emit).toHaveBeenLastCalledWith({ type: "behavior_log", message: "Spawner aufgeräumt; Menü geschlossen" });
+    expect(f.emit).toHaveBeenLastCalledWith({ type: "behavior_log", message: "Spawner emptied; menu closed" });
     expect(f.game.click).toHaveBeenCalledTimes(5);
   });
 
@@ -116,7 +116,7 @@ describe("Minecraft automation", () => {
     f.inventory(spawnerMenu([slot(0, "minecraft:beef"), slot(1, "minecraft:bone")])); f.advance(400); await f.engine.tick();
     expect(f.game.click).not.toHaveBeenCalled();
     expect(f.game.close).toHaveBeenCalledWith("spawner");
-    expect(f.emit).toHaveBeenCalledWith({ type: "behavior_log", message: "Spawner bei 1,2,3 ist ein Cow-Spawner, kein Skeleton-Spawner (enthält beef); suche einen anderen" });
+    expect(f.emit).toHaveBeenCalledWith({ type: "behavior_log", message: "Spawner at 1,2,3 is a Cow spawner, not a Skeleton spawner (contains beef); looking for another one" });
     // The next spawner is searched with the wrong one skipped, and gets cleaned.
     expect(f.game.openSpawner).toHaveBeenLastCalledWith(false, new Set(["1,2,3"]));
     f.inventory(spawnerMenu([slot(0, "minecraft:bone"), slot(1, "minecraft:arrow")], [], "spawner-2")); f.advance(400); await f.engine.tick();
@@ -129,7 +129,7 @@ describe("Minecraft automation", () => {
     vi.mocked(f.game.close).mockImplementation(async () => { f.inventory({ menuId: "player", containerSlots: [], slots: [] }); });
     await f.engine.spawned(); f.advance(5000); await f.engine.tick();
     f.inventory(spawnerMenu([slot(0, "minecraft:gunpowder")])); f.advance(400); await f.engine.tick();
-    expect(f.emit).toHaveBeenCalledWith({ type: "warning", message: "Spawner: kein Skeleton-Spawner in Reichweite (1 anderer Spawner geprüft); nächster Versuch beim nächsten Intervall" });
+    expect(f.emit).toHaveBeenCalledWith({ type: "warning", message: "Spawner: no Skeleton spawner in reach (1 other spawner checked); next try at the next interval" });
     const calls = vi.mocked(f.game.openSpawner).mock.calls.length;
     f.advance(14 * 60_000); await f.engine.tick(); expect(f.game.openSpawner).toHaveBeenCalledTimes(calls);
     f.advance(60_000); await f.engine.tick(); expect(f.game.openSpawner).toHaveBeenCalledTimes(calls + 1);
@@ -148,7 +148,7 @@ describe("Minecraft automation", () => {
     f.inventory(spawnerMenu([slot(0, "minecraft:bone")], [], "m3")); f.advance(400); await f.engine.tick();
     expect(f.game.click).toHaveBeenLastCalledWith("m3", 44, "left");
     f.inventory(spawnerMenu([], [], "m3")); f.advance(400); await f.engine.tick();
-    expect(f.emit).toHaveBeenCalledWith({ type: "behavior_log", message: "Spawner aufgeräumt; Menü geschlossen" });
+    expect(f.emit).toHaveBeenCalledWith({ type: "behavior_log", message: "Spawner emptied; menu closed" });
     expect(f.game.openSpawner).toHaveBeenCalledTimes(3);
   });
 
@@ -158,7 +158,7 @@ describe("Minecraft automation", () => {
     f.advance(5 * 60_000); await f.engine.tick();
     f.engine.enqueue("clean_spawner"); await f.engine.tick();
     expect(f.game.openSpawner).not.toHaveBeenCalled();
-    expect(f.emit).toHaveBeenCalledWith({ type: "warning", message: "Spawner: Spawner-Entleerer ist in den Einstellungen deaktiviert" });
+    expect(f.emit).toHaveBeenCalledWith({ type: "warning", message: "Spawner: the spawner emptier is turned off in the settings" });
   });
 
   it("keeps the right spawner when it also holds extra drops of the same mob (e.g. a bow or leather)", async () => {
@@ -173,7 +173,7 @@ describe("Minecraft automation", () => {
     const f = fixture(skeleton);
     await f.engine.spawned(); f.advance(2000); f.engine.enqueue("clean_spawner"); await f.engine.tick();
     f.inventory({ menuId: "spawner", title: "Spawner", containerSlots: [0, 1, 2], playerSlots: [3], slots: [slot(0, "minecraft:gray_stained_glass_pane", 1)] }); f.advance(400); await f.engine.tick();
-    expect(f.emit).not.toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("kein Skeleton-Spawner") }));
+    expect(f.emit).not.toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("no Skeleton spawner") }));
   });
 
   it("sells first once 30 arrow stacks fill the page, even while bones keep coming", async () => {
@@ -202,7 +202,7 @@ describe("Minecraft automation", () => {
     expect(f.game.click).toHaveBeenLastCalledWith("spawner", 44, "left");
     f.inventory(spawnerMenu([])); f.advance(400); await f.engine.tick();
     expect(f.game.close).toHaveBeenCalledWith("spawner");
-    expect(f.emit).toHaveBeenCalledWith({ type: "behavior_log", message: "Spawner aufgeräumt; Menü geschlossen" });
+    expect(f.emit).toHaveBeenCalledWith({ type: "behavior_log", message: "Spawner emptied; menu closed" });
     // Between intervals /sell runs normally.
     f.advance(61_000); await f.engine.tick(); expect(f.game.chat).toHaveBeenCalledWith("/sell");
     // The button empties right away, independent of the interval.
@@ -235,7 +235,7 @@ describe("Minecraft automation", () => {
     f.inventory(spawnerMenu([slot(0, "minecraft:bone"), slot(1, "minecraft:arrow")])); f.advance(400); await f.engine.tick();
     for (let i = 0; i < 40; i++) { f.advance(500); await f.engine.tick(); }
     expect(f.game.click).toHaveBeenCalledTimes(5);
-    expect(f.emit).toHaveBeenCalledWith({ type: "warning", message: "Spawner: Server reagiert nicht auf Klicks; Menü geschlossen" });
+    expect(f.emit).toHaveBeenCalledWith({ type: "warning", message: "Spawner: the server does not react to clicks; menu closed" });
     expect(f.game.close).toHaveBeenCalledExactlyOnceWith("spawner");
   });
 
@@ -260,7 +260,7 @@ describe("Minecraft automation", () => {
     f.engine.enqueue("read_sell_multipliers"); f.advance(2000); await f.engine.tick();
     f.inventory({ menuId: "multi-2", title: "SELLMULTI", containerSlots: [0], slots: [{ ...entry(0), tooltipLines: ["Unbekannt"] }] });
     f.advance(10_000); await f.engine.tick();
-    expect(f.emit).toHaveBeenLastCalledWith({ type: "warning", message: expect.stringContaining('Titel "SELLMULTI"; 1 GUI-Slots; Tooltips vollständig 0/9; Slot 1: Name "Kategorie 0", Lore ["Unbekannt"]') });
+    expect(f.emit).toHaveBeenLastCalledWith({ type: "warning", message: expect.stringContaining('title "SELLMULTI"; 1 GUI slots; complete tooltips 0/9; slot 1: name "Kategorie 0", lore ["Unbekannt"]') });
   });
 
   it("does not restore a spawner job after a world transition during the interaction RPC", async () => {
@@ -289,7 +289,7 @@ describe("recovery without command bursts", () => {
     for (let i = 0; i < 100; i++) f.engine.enqueue("chat", `/test${i}`);
     for (let i = 0; i < 100; i++) { f.advance(1500); await f.engine.tick(); }
     expect(f.game.chat).toHaveBeenCalledTimes(34);
-    expect(f.emit).toHaveBeenCalledWith(expect.objectContaining({ type: "warning", message: expect.stringContaining("Befehlswarteschlange voll") }));
+    expect(f.emit).toHaveBeenCalledWith(expect.objectContaining({ type: "warning", message: expect.stringContaining("Command queue is full") }));
   });
   it("never returns home or replays manual navigation after reconnects", async () => {
     // Old controller fields may still arrive from a stale browser/process.

@@ -47,7 +47,7 @@ export function startMineflayer(config: Config, emit: BotOutput, ended: (code: n
     const game = bot.game as unknown as { dimension?: string; minY?: number; height?: number };
     const before = `${game.minY}/${game.height}`;
     if (repairWorldHeight(game, bot.registry as never, dimensionId)) {
-      emit({ type: "behavior_log", message: `Welthöhe korrigiert (${game.dimension}): ${before} → ${game.minY}/${game.height}` });
+      emit({ type: "behavior_log", message: `World height corrected (${game.dimension}): ${before} → ${game.minY}/${game.height}` });
     }
   });
   const stopPhysicsWatchdog = startPhysicsWatchdog(bot, message => emit({ type: "behavior_log", message }));
@@ -151,7 +151,7 @@ export function startMineflayer(config: Config, emit: BotOutput, ended: (code: n
   return { bot, stop: () => finish(0), command: command => {
     if (closed) return;
     if (command.type === "disconnect") { finish(0); return; }
-    if (commands.length >= 64) { emit({ type: "warning", message: "Befehlswarteschlange voll" }); return; }
+    if (commands.length >= 64) { emit({ type: "warning", message: "Command queue is full" }); return; }
     commands.push(command);
   } };
 }

@@ -85,6 +85,12 @@ export async function destroyAllUserSessions(userId: string): Promise<void> {
   notifyRevocation({ userId });
 }
 
+export async function destroyOtherSessions(userId: string, keepSessionId: string): Promise<void> {
+  const sessions = await prisma.session.findMany({ where: { userId, id: { not: keepSessionId } }, select: { id: true } });
+  await prisma.session.deleteMany({ where: { id: { in: sessions.map(session => session.id) } } });
+  for (const session of sessions) notifyRevocation({ sessionId: session.id });
+}
+
 /** Ends every session that was started from a banned network, except the acting admin's own. */
 export async function destroySessionsFromNetwork(network: string, keepSessionId?: string): Promise<number> {
   const sessions = await prisma.session.findMany({ where: { ipAddress: { not: null } }, select: { id: true, ipAddress: true } });

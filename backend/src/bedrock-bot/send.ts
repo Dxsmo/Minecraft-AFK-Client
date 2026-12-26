@@ -213,7 +213,7 @@ export class BotSender {
       const now = Date.now();
       if (now - (this.lastWarningAt.get(name) ?? -Infinity) >= 30_000) {
         this.lastWarningAt.set(name, now);
-        warn(`Bedrock ${name}: ${err instanceof Error ? err.message : String(err)}; wird erneut versucht`);
+        warn(`Bedrock ${name}: ${err instanceof Error ? err.message : String(err)}; trying again`);
       }
       return false;
     }

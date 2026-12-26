@@ -61,7 +61,7 @@ describe("Bedrock automation with the installed wire codec", () => {
     expect(inventory.snapshot(() => "minecraft:stone").slots.map(slot => slot.slot)).toEqual([1]);
     inventory.onOpen({ window_id: "first", window_type: "container" });
     inventory.onContent({ window_id: "first", input: [stack()] });
-    expect(() => inventory.clickMenu(before.menuId, 0, "drop")).toThrow("nicht mehr");
+    expect(() => inventory.clickMenu(before.menuId, 0, "drop")).toThrow("no longer");
     const current = inventory.snapshot(() => "minecraft:stone");
     inventory.clickMenu(current.menuId, 0, "left");
     // A normal left click takes the whole stack (the spawner plugin moves it to the inventory).
@@ -102,7 +102,7 @@ describe("Bedrock automation with the installed wire codec", () => {
     expect(packets.filter(packet => packet.name === "container_close")).toHaveLength(0);
     vi.advanceTimersByTime(400); refuse();
     expect(packets.at(-1)).toMatchObject({ name: "container_close", params: { window_id: "first", server: false } });
-    expect(vi.mocked(process.stdout.write).mock.calls.filter(([line]) => String(line).includes("abgelehnt"))).toHaveLength(1);
+    expect(vi.mocked(process.stdout.write).mock.calls.filter(([line]) => String(line).includes("refused an item transfer"))).toHaveLength(1);
   });
 
   it("pays through the Bedrock engine while commands and the held button wait", async () => {
@@ -115,8 +115,9 @@ describe("Bedrock automation with the installed wire codec", () => {
     behavior.startPayment(".BuOG7527", 1000); await run(200);
     behavior.enqueueChat("/home farm"); await run(1500);
     expect(commands()).toEqual(["/bal"]);
-    behavior.onChat(null, "[HugoSMP] Dein Kontostand: $5.151.585,76"); await run(3000);
-    expect(commands()).toEqual(["/bal", "/pay .BuOG7527 5151585 confirm", "/pay .BuOG7527 5151585 confirm", "/home farm"]);
+    behavior.onChat(null, "[HugoSMP] Dein Kontostand: $5.151.585,76"); await run(3500);
+    behavior.onChat(null, "[HugoSMP] Dein Kontostand: $0,76"); await run(1000);
+    expect(commands()).toEqual(["/bal", "/pay .BuOG7527 5151585 confirm", "/pay .BuOG7527 5151585 confirm", "/bal", "/home farm"]);
   });
 
   it("tells the server's position corrections from a real teleport", () => {
@@ -557,7 +558,7 @@ describe("Bedrock automation with the installed wire codec", () => {
       expect.objectContaining({ type_id: "place", count: 64, source: expect.objectContaining({ slot: 0, stack_id: 99 }), destination: expect.objectContaining({ slot: 0 }) }),
       expect.objectContaining({ type_id: "place", count: 32, source: expect.objectContaining({ slot: 1, stack_id: 101 }), destination: expect.objectContaining({ slot: 1 }) }),
     ]);
-    expect(() => inventory.clickMenu(menu, 27, "transfer")).toThrow("läuft noch");
+    expect(() => inventory.clickMenu(menu, 27, "transfer")).toThrow("still running");
     expect(inventory.snapshot(() => "stone").slots.map(slot => slot.slot)).toEqual([27, 28]);
     // Replies in any order; a refused stack stays in the inventory.
     ack(inventory, requests[1].request_id, 1, 1, 32);
@@ -572,7 +573,7 @@ describe("Bedrock automation with the installed wire codec", () => {
     inventory.clickMenu(menu, 27, "transfer");
     expect(packets[0].name).toBe("inventory_transaction");
     expect(packets[0].params.transaction.actions[0]).toMatchObject({ old_item: { count: 64 }, new_item: { network_id: 0 } });
-    expect(() => inventory.clickMenu(menu, 27, "transfer")).toThrow("läuft noch");
+    expect(() => inventory.clickMenu(menu, 27, "transfer")).toThrow("still running");
   });
 
   it("ignores acknowledgements from an interrupted menu even when the next one reuses its ID", () => {

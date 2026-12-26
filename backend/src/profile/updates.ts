@@ -5,22 +5,22 @@ import { prisma } from "../database/prisma.js";
 export const websiteUpdate = {
   id: "2026-11-stability-update",
   date: "2026-11-03",
-  title: "Das ist neu",
-  introduction: "Hier die letzten Änderungen – kurz zusammengefasst.",
+  title: "What's new",
+  introduction: "The latest changes in short.",
   items: [
     {
       title: "Remote Control",
-      description: "Remote Control wurde vorerst wieder entfernt, da die Funktion unter Last bisher nicht stabil und zuverlässig genug lief.",
+      description: "Remote Control has been removed for now because it did not run reliably enough under load.",
       hint: "",
     },
     {
       title: "Auto Sell",
-      description: "Auto Sell hat viele Performance-Fixes bekommen. Auch wenn sehr viele Items um einen Account herumliegen, sollte der automatische Verkauf jetzt stabil und ohne Stopps oder Geschwindigkeitseinbrüche weiterlaufen.",
+      description: "Auto Sell got many performance fixes. Even with a lot of items around an account, selling should now keep running without stopping or slowing down.",
       hint: "",
     },
     {
       title: "Performance",
-      description: "Es gab viele Performance-Fixes. Außerdem wurden Fehler behoben, durch die Accounts nach einigen Stunden unerwartet die Verbindung verlieren konnten. Diese Probleme sollten jetzt behoben sein.",
+      description: "There are many performance fixes. Accounts should also no longer lose their connection unexpectedly after a few hours.",
       hint: "",
     },
   ],

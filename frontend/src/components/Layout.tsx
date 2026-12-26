@@ -67,7 +67,7 @@ function Icon({ name }: { name: IconName }) {
 
 const navItems: { to: string; label: string; icon: IconName; adminOnly: boolean }[] = [
   { to: "/dashboard", label: "Dashboard", icon: "dashboard", adminOnly: false },
-  { to: "/notes", label: "Notizen", icon: "notes", adminOnly: false },
+  { to: "/notes", label: "Notes", icon: "notes", adminOnly: false },
   { to: "/users", label: "Admin Panel", icon: "users", adminOnly: true },
   { to: "/system", label: "Raspberry Pi", icon: "system", adminOnly: true },
   { to: "/logs", label: "Audit Logs", icon: "logs", adminOnly: true },
@@ -82,7 +82,7 @@ export function Layout() {
   async function signOut() {
     setLoggingOut(true); setLogoutError("");
     try { await logout(); }
-    catch { setLogoutError("Abmelden ist gerade nicht möglich. Bitte erneut versuchen."); }
+    catch { setLogoutError("Signing out is not possible right now. Please try again."); }
     finally { setLoggingOut(false); }
   }
   const location = useLocation();
@@ -164,19 +164,19 @@ export function Layout() {
         <main className="min-w-0 flex-1 p-3 sm:p-6">
           <div className="mx-auto max-w-6xl">
             <ErrorBoundary resetKey={location.pathname}>
-              <Suspense fallback={<p role="status" className="text-sm text-slate-400">Seite wird geladen…</p>}>
+              <Suspense fallback={<p role="status" className="text-sm text-slate-400">Loading page…</p>}>
                 <Outlet />
               </Suspense>
             </ErrorBoundary>
           </div>
         </main>
       </div>
-      <nav className="mobile-nav" aria-label="Mobile Navigation">
+      <nav className="mobile-nav" aria-label="Mobile navigation">
         {navItems.filter(item => ["/dashboard", "/users", "/system", "/settings"].includes(item.to)
           && (!item.adminOnly || user?.role === "ADMIN")).map(item => (
           <NavLink key={item.to} to={item.to} className={({ isActive }) => isActive ? "nav-active" : "nav-idle"}>
             <Icon name={item.icon} />
-            <span>{item.to === "/dashboard" ? "Accounts" : item.to === "/settings" ? "Einstellungen" : item.label}</span>
+            <span>{item.to === "/dashboard" ? "Accounts" : item.to === "/settings" ? "Settings" : item.label}</span>
           </NavLink>
         ))}
       </nav>

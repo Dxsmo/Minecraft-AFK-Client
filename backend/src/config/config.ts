@@ -61,6 +61,11 @@ export const config = {
   // restarts via the same Docker volume mount.
   dataDir: path.resolve(process.cwd(), "data"),
 
+  // Nightly backups. In Docker this is the host directory BACKUP_DIR (.env).
+  backupDir: path.resolve(process.cwd(), "backups"),
+  /** SQLite file behind DATABASE_URL; Prisma resolves it relative to prisma/. */
+  databaseFile: path.resolve(process.cwd(), "prisma", env.DATABASE_URL.replace(/^file:/, "").replace(/\?.*$/, "")),
+
   session: {
     secret: env.SESSION_SECRET,
     cookieName: env.SESSION_COOKIE_NAME,

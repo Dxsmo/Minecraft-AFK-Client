@@ -6,9 +6,9 @@ export function AccountCreatorAvatar({ account, blurred }: { account: Pick<Minec
   const creator = account.createdBy;
   const username = creator?.minecraftUsername;
   const url = username ? `/api/minecraft/accounts/${account.id}/creator-avatar?v=${encodeURIComponent(username)}` : null;
-  const label = blurred ? "Account-Ersteller" : creator
-    ? `Erstellt von ${creator.username}${username ? ` · ${username}` : " · Kein Minecraft-Name zugewiesen"}`
-    : "Account-Ersteller unbekannt";
+  const label = blurred ? "Account creator" : creator
+    ? `Created by ${creator.username}${username ? ` · ${username}` : " · no Minecraft name assigned"}`
+    : "Account creator unknown";
 
   return (
     <span className="account-creator-avatar flex shrink-0 items-center justify-center overflow-hidden rounded"

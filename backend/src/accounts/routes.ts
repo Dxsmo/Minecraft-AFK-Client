@@ -310,6 +310,17 @@ export default async function accountsRoutes(app: FastifyInstance) {
     },
   );
 
+  // "Pay now" in the Auto Pay settings: the same run as at midnight.
+  app.post("/api/minecraft/accounts/:id/auto-pay", { preHandler: app.requireCsrf }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!(await accountsService.canAccessAccount(req.session!, id))) return reply.code(404).send({ error: "Account not found" });
+    const result = clientManager.get(id)?.payNow() ?? "OFFLINE";
+    if (result === "NO_NAME") return reply.code(409).send({ error: "Enter and save a Minecraft name first" });
+    if (result === "OFFLINE") return reply.code(409).send({ error: "The account must be online to pay" });
+    await recordAuditLog({ userId: req.session!.user.id, action: "ACCOUNT_AUTO_PAY", targetType: "MinecraftAccount", targetId: id });
+    return reply.send({ ok: true });
+  });
+
   app.put("/api/minecraft/accounts/:id/tpa-names", { preHandler: app.requireCsrf }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const body = parseOrReject(tpaNamesSchema, req.body, reply);
@@ -367,9 +378,13 @@ export default async function accountsRoutes(app: FastifyInstance) {
       reply.code(404).send({ error: "Account not found" });
       return;
     }
-    const account = await prisma.minecraftAccount.findUnique({ where: { id } });
+    const account = await prisma.minecraftAccount.findUnique({ where: { id }, select: { createdBy: { select: { status: true } } } });
     if (!account) {
       reply.code(404).send({ error: "Account not found" });
+      return;
+    }
+    if (account.createdBy?.status === "DISABLED" && (auditAction === "ACCOUNT_START" || auditAction === "ACCOUNT_RESTART")) {
+      reply.code(409).send({ error: "The user who added this account is disabled, so it cannot be started" });
       return;
     }
     const ok = await action(id);

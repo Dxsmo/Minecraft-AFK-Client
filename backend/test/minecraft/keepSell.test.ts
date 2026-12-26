@@ -82,7 +82,7 @@ describe("AutoSell (menu stays open)", () => {
     expect(s.menu()?.id).toBe("sell-1");
     await s.tick(); // layout read, both stacks shifted in the same tick
     expect(s.player().size).toBe(0);
-    expect(s.emit).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("Verkaufen-Button in Reihe 4, Slot 9: Verkaufen (dispenser)") }));
+    expect(s.emit).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("sell button in row 4, slot 9: Verkaufen (dispenser)") }));
     // A pickup is shifted on the next tick, long before the interval.
     s.give(7, "minecraft:bone", 3); await s.tick();
     expect(s.player().size).toBe(0);
@@ -232,7 +232,7 @@ describe("AutoSell (menu stays open)", () => {
     await s.tick(2000);
     for (let i = 0; i < 25; i++) await s.tick();
     expect(s.game.click).not.toHaveBeenCalled(); expect(s.menu()).toBeNull();
-    expect(s.emit).toHaveBeenCalledWith({ type: "warning", message: expect.stringContaining("kein Verkaufen-Button") });
+    expect(s.emit).toHaveBeenCalledWith({ type: "warning", message: expect.stringContaining("no sell button") });
     await s.tick(5000); await s.tick(); await s.tick();
     expect(s.player().size).toBe(0);
   });

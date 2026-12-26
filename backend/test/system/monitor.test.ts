@@ -53,7 +53,7 @@ it("reports the Pi's load, rates since the last reading and the share of every a
   });
   // 200 ticks in 2 s on 2 cores = half of the whole Pi. Memory never depends on the 16 kB pages of a Pi 5.
   expect(snapshot.processes).toEqual([
-    { id: null, name: "Website & Steuerung", edition: null, cpuPercent: 5, memoryBytes: 92_160_000 },
+    { id: null, name: "Website & control", edition: null, cpuPercent: 5, memoryBytes: 92_160_000 },
     { id: "acc", name: "Bot_01", edition: "JAVA", cpuPercent: 50, memoryBytes: 153_600_000 },
   ]);
   expect(snapshot.storage!.totalBytes).toBeGreaterThan(snapshot.storage!.usedBytes);

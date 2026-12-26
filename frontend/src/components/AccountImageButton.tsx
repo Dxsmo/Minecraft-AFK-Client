@@ -52,7 +52,7 @@ export function AccountImageButton({ accountId, imageUrl, blurred, onUpdated, on
     setLoading(true); setCatalogError(null);
     void api.get<Array<{ id: string; name: string; url: string }>>("/minecraft/account-items")
       .then(result => { if (!cancelled) setItems(result); })
-      .catch(() => { if (!cancelled) setCatalogError("Die Item-Auswahl konnte nicht geladen werden."); })
+      .catch(() => { if (!cancelled) setCatalogError("The items could not be loaded."); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; previous?.focus(); };
   }, [open]);
@@ -63,7 +63,7 @@ export function AccountImageButton({ accountId, imageUrl, blurred, onUpdated, on
       onUpdated(await api.put<{ id: string; imageUrl: string }>(`/minecraft/accounts/${accountId}/image`, { itemId }));
       setFailedUrl(null); setOpen(false);
     } catch (err) {
-      setCatalogError(err instanceof Error ? err.message : "Das Item konnte nicht gespeichert werden.");
+      setCatalogError(err instanceof Error ? err.message : "The item could not be saved.");
     } finally { setUploading(false); }
   }
 
@@ -82,7 +82,7 @@ export function AccountImageButton({ accountId, imageUrl, blurred, onUpdated, on
     }
   }
 
-  const label = "Account-Bild auswählen";
+  const label = "Choose account image";
   const terms = query.toLocaleLowerCase().replace(/_/g, " ").trim().split(/\s+/);
   const filtered = items.filter(item => terms.every(term => item.name.toLocaleLowerCase().includes(term)));
   return (
@@ -114,17 +114,17 @@ export function AccountImageButton({ accountId, imageUrl, blurred, onUpdated, on
           onCancel={event => { event.preventDefault(); if (!uploading) setOpen(false); }}
           onClick={event => { if (event.target === event.currentTarget && !uploading) { const r = event.currentTarget.getBoundingClientRect(); if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) setOpen(false); } }}>
           <div className="flex items-center justify-between gap-3 border-b p-5" style={{ borderColor: "var(--border)" }}>
-            <div><h2 id={`item-picker-${accountId}`} className="font-semibold">Account-Bild auswählen</h2>
-              <p className="mt-1 text-xs" style={{ color: "var(--text-subtle)" }}>Wähle ein Minecraft-Item für diesen Account.</p></div>
-            <button type="button" className="btn btn-ghost" aria-label="Auswahl schließen" disabled={uploading} onClick={() => setOpen(false)}>✕</button>
+            <div><h2 id={`item-picker-${accountId}`} className="font-semibold">Choose account image</h2>
+              <p className="mt-1 text-xs" style={{ color: "var(--text-subtle)" }}>Choose a Minecraft item for this account.</p></div>
+            <button type="button" className="btn btn-ghost" aria-label="Close selection" disabled={uploading} onClick={() => setOpen(false)}>✕</button>
           </div>
-          <div className="px-5 pt-4"><input ref={search} type="search" aria-label="Items suchen" className="input w-full" placeholder="Item suchen, z. B. diamond sword …"
+          <div className="px-5 pt-4"><input ref={search} type="search" aria-label="Search items" className="input w-full" placeholder="Search items, e.g. diamond sword …"
             value={query} onChange={event => { setQuery(event.target.value); setVisible(120); }} />
             <div className="my-3 text-xs" style={{ color: "var(--text-subtle)" }}>{filtered.length} Items · A–Z</div>
             {catalogError && <p className="alert-error mb-3" role="alert">{catalogError}</p>}
           </div>
           <div className="max-h-[min(52vh,28rem)] overflow-y-auto px-5 pb-5">
-            {loading ? <p className="py-8 text-center text-sm">Items werden geladen …</p> : filtered.length === 0 ? <p className="py-8 text-center text-sm">Keine passenden Items gefunden.</p> : (
+            {loading ? <p className="py-8 text-center text-sm">Loading items…</p> : filtered.length === 0 ? <p className="py-8 text-center text-sm">No matching items found.</p> : (
               <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
                 {filtered.slice(0, visible).map(item => <button key={item.id} type="button" title={item.name} disabled={uploading}
                   className="flex min-w-0 flex-col items-center gap-2 rounded-lg border p-2 transition-colors hover:bg-white/5 focus-visible:ring-2"
@@ -134,11 +134,11 @@ export function AccountImageButton({ accountId, imageUrl, blurred, onUpdated, on
                 </button>)}
               </div>
             )}
-            {filtered.length > visible && <button type="button" className="btn btn-ghost mt-4 w-full" onClick={() => setVisible(value => value + 120)}>Weitere Items anzeigen</button>}
+            {filtered.length > visible && <button type="button" className="btn btn-ghost mt-4 w-full" onClick={() => setVisible(value => value + 120)}>Show more items</button>}
           </div>
           <div className="flex justify-between gap-3 border-t px-5 py-3" style={{ borderColor: "var(--border)" }}>
-            <button type="button" className="btn btn-ghost" disabled={uploading} onClick={() => input.current?.click()}>Eigenes Bild hochladen</button>
-            <button type="button" className="btn btn-ghost" disabled={uploading} onClick={() => setOpen(false)}>Abbrechen</button>
+            <button type="button" className="btn btn-ghost" disabled={uploading} onClick={() => input.current?.click()}>Upload your own image</button>
+            <button type="button" className="btn btn-ghost" disabled={uploading} onClick={() => setOpen(false)}>Cancel</button>
           </div>
         </dialog>, document.body)}
     </div>

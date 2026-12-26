@@ -149,7 +149,7 @@ describe("website-only multiplier scan", () => {
     behavior.enqueueSellMultipliers(); behavior.onTick(); open(inventory);
     vi.advanceTimersByTime(10_000); behavior.onTick();
     expect(sender.packet).toHaveBeenLastCalledWith('container_close', { window_id: 3, window_type: 'container', server: false });
-    expect(events().filter(event => event.type === 'warning').at(-1)?.message).toContain('Tooltips vollständig 0/9');
+    expect(events().filter(event => event.type === 'warning').at(-1)?.message).toContain('complete tooltips 0/9');
   });
 
   it("includes the first unreadable tooltip in a bounded timeout diagnostic without partial results", () => {
@@ -160,8 +160,8 @@ describe("website-only multiplier scan", () => {
     inventory.onContent({ window_id: 3, input: Array.from({ length: 18 }, (_, index) => index === 0 ? broken : index < 9 ? item(index) : { network_id: 0 }) });
     vi.advanceTimersByTime(10_000); behavior.onTick();
     const message = events().find(event => event.type === 'warning')?.message;
-    expect(message).toContain('18 GUI-Slots; Tooltips vollständig 8/9');
-    expect(message).toContain('Slot 1: Name "Kategorie 0", Lore ["Aktueller Multiplikator: 1x"]');
+    expect(message).toContain('18 GUI slots; complete tooltips 8/9');
+    expect(message).toContain('slot 1: name "Kategorie 0", lore ["Aktueller Multiplikator: 1x"]');
     expect(events().some(event => event.type === 'sell_multipliers')).toBe(false);
     expect(sender.packet).toHaveBeenCalledExactlyOnceWith('container_close', { window_id: 3, window_type: 'container', server: false });
   });
@@ -172,7 +172,7 @@ describe("website-only multiplier scan", () => {
     inventory.onContent({ window_id: 3, input: Array.from({ length: 18 }, (_, index) => index < 8 ? item(index) : { network_id: 0 }) });
     vi.advanceTimersByTime(10_000); behavior.onTick();
     expect(events().some(event => event.type === 'sell_multipliers')).toBe(false);
-    expect(events().find(event => event.type === 'warning')?.message).toContain('Tooltips vollständig 8/9');
+    expect(events().find(event => event.type === 'warning')?.message).toContain('complete tooltips 8/9');
     expect(sender.packet).toHaveBeenCalledExactlyOnceWith('container_close', { window_id: 3, window_type: 'container', server: false });
     expect(inventory.readingMultipliers).toBe(false);
     expect(inventory.mouseBlocked).toBe(false);

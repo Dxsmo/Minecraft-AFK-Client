@@ -82,7 +82,7 @@ export function useDashboardPreferences(user: CurrentUser | null) {
       setPreferences(run.pending.reduce(apply, response.preferences));
       if (!run.pending.length) setError(null);
     } catch (failure) {
-      if (run.active) setError(`Ansicht konnte nicht geladen werden: ${failure instanceof ApiError ? failure.message : "Verbindung fehlgeschlagen"}`);
+      if (run.active) setError(`The view could not be loaded: ${failure instanceof ApiError ? failure.message : "connection failed"}`);
     }
   }, [userId, role]);
 
@@ -109,7 +109,7 @@ export function useDashboardPreferences(user: CurrentUser | null) {
         // An outdated order or revoked permission must not permanently block
         // later edits. Retry refreshes the server state after a rejected edit.
         if (failure instanceof ApiError && [400, 401, 403, 404, 409].includes(failure.status)) run.pending.shift();
-        setError(`Ansicht konnte nicht gespeichert werden: ${failure instanceof ApiError ? failure.message : "Verbindung fehlgeschlagen"}`);
+        setError(`The view could not be saved: ${failure instanceof ApiError ? failure.message : "connection failed"}`);
       }
     } finally {
       run.saving = false;

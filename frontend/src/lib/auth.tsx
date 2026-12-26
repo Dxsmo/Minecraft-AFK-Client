@@ -46,11 +46,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       : Promise.resolve();
   }, []);
 
-  const login = useCallback(async (username: string, password: string) => {
+  const login = useCallback(async (username: string, password: string, code?: string) => {
     // Finish (or time out) the old-session cleanup before accepting a new
     // cookie. A delayed logout response must never clear the new session.
     await startupLogout.current;
-    const loggedIn = await api.post<CurrentUser>("/auth/login", { username, password });
+    const loggedIn = await api.post<CurrentUser>("/auth/login", { username, password, code });
     setUser(loggedIn);
   }, []);
 

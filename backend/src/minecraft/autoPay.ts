@@ -11,7 +11,7 @@ const ZONE = "Europe/Berlin";
 export const isPayName = (name: string): boolean => TPA_NAME.test(name);
 
 /** Local wall clock of the zone, expressed as if it were UTC. */
-function wallClock(at: number): number {
+export function wallClock(at: number): number {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: ZONE, hourCycle: "h23", year: "numeric", month: "2-digit",
     day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(at).map(part => [part.type, Number(part.value)]));
   return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second) + at % 1000;

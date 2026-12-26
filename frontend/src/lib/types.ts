@@ -34,6 +34,8 @@ export interface ManagedUser {
   status: UserStatus;
   createdAt: string;
   lastLoginAt: string | null;
+  /** Set while two-factor authentication is on. */
+  totpEnabledAt: string | null;
 }
 
 export interface DashboardPreferences {
@@ -177,4 +179,13 @@ export interface LoginEntry {
   own: boolean;
   local: boolean;
   createdAt: string;
+}
+
+export interface BackupStatus {
+  backups: { name: string; createdAt: string; sizeBytes: number }[];
+  keep: number;
+  running: boolean;
+  error: string | null;
+  /** The backups are on the same disk as the data. */
+  sameDisk: boolean;
 }

@@ -1,8 +1,9 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { prisma } from "../database/prisma.js";
 import { verifyPassword, hashPassword } from "./password.js";
-import { createSession, destroySession, destroyAllUserSessions } from "./session.js";
+import { createSession, destroySession, destroyAllUserSessions, destroyOtherSessions } from "./session.js";
+import { disableTwoFactor, enableTwoFactor, renewRecoveryCodes, startTwoFactor, twoFactorStatus, useSecondFactor } from "./twoFactor.js";
 import { config } from "../config/config.js";
 import { parseOrReject } from "../utils/validate.js";
 import { recordAuditLog } from "../logging/auditLog.js";
@@ -18,7 +19,12 @@ const dummyPasswordHash = hashPassword(randomBytes(32).toString("hex"));
 const loginSchema = z.object({
   username: z.string().trim().min(1).max(64),
   password: z.string().min(1).max(256),
+  /** Authenticator or recovery code, sent with the second step of a 2FA login. */
+  code: z.string().trim().min(1).max(32).optional(),
 });
+
+const passwordSchema = z.object({ password: z.string().min(1).max(256) });
+const codeSchema = z.object({ code: z.string().trim().min(1).max(32) });
 
 const changePasswordSchema = z.object({
   currentPassword: z.string().min(1).max(256),
@@ -50,6 +56,18 @@ export default async function authRoutes(app: FastifyInstance) {
         await registerFailedLogin(req.ip);
         reply.code(401).send({ error: "Invalid username or password" });
         return;
+      }
+
+      if (user.totpEnabledAt) {
+        const details = { twoFactorRequired: true };
+        // The password was right; the login page now asks for the code.
+        if (!body.code) return reply.code(401).send({ error: "Two-factor code required", details });
+        if (!(await useSecondFactor(user, body.code))) {
+          logger.warn({ username: body.username }, "Login failed: wrong two-factor code");
+          await recordLogin({ user, ip: req.ip, userAgent: req.headers["user-agent"], success: false });
+          await registerFailedLogin(req.ip);
+          return reply.code(401).send({ error: "This code is wrong or was already used", details });
+        }
       }
 
       clearFailedLogins(req.ip);
@@ -122,4 +140,57 @@ export default async function authRoutes(app: FastifyInstance) {
         .send({ ok: true });
     },
   );
+
+  // ---- Two-factor authentication (every user, for the own login) ----
+  const secured = { preHandler: [app.requireAuth, app.requireCsrf], config: { rateLimit: { max: config.loginRateLimit.max, timeWindow: config.loginRateLimit.window } } };
+
+  app.get("/api/auth/2fa", { preHandler: app.requireAuth }, async (req, reply) => reply.send(await twoFactorStatus(req.session!.user.id)));
+
+  /** Password first, so that an unlocked browser is not enough to change the login. */
+  app.post("/api/auth/2fa/setup", secured, async (req, reply) => {
+    const body = parseOrReject(passwordSchema, req.body, reply);
+    if (!body) return;
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: req.session!.user.id } });
+    if (!(await verifyPassword(user.passwordHash, body.password))) return reply.code(400).send({ error: "Password is incorrect" });
+    const setup = await startTwoFactor(user);
+    if (!setup) return reply.code(409).send({ error: "Two-factor authentication is already on" });
+    return reply.send(setup);
+  });
+
+  app.post("/api/auth/2fa/enable", secured, async (req, reply) => {
+    const body = parseOrReject(codeSchema, req.body, reply);
+    if (!body) return;
+    const { sessionId, user } = req.session!;
+    const recoveryCodes = await enableTwoFactor(user.id, body.code.replace(/\s/g, ""));
+    if (!recoveryCodes) return reply.code(400).send({ error: "This code is wrong. Check that the time on your device is set automatically." });
+    // Logins from before were made without the second factor.
+    await destroyOtherSessions(user.id, sessionId);
+    await recordAuditLog({ userId: user.id, action: "USER_2FA_ENABLE", targetType: "User", targetId: user.id });
+    return reply.send({ recoveryCodes });
+  });
+
+  /** Password and a valid code; used by the two actions below. */
+  const confirm = async (req: FastifyRequest, reply: FastifyReply): Promise<string | null> => {
+    const body = parseOrReject(passwordSchema.extend(codeSchema.shape), req.body, reply);
+    if (!body) return null;
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: req.session!.user.id } });
+    if (!(await verifyPassword(user.passwordHash, body.password))) { reply.code(400).send({ error: "Password is incorrect" }); return null; }
+    if (!(await useSecondFactor(user, body.code))) { reply.code(400).send({ error: "This code is wrong or was already used" }); return null; }
+    return user.id;
+  };
+
+  app.post("/api/auth/2fa/recovery-codes", secured, async (req, reply) => {
+    const userId = await confirm(req, reply);
+    if (!userId) return reply;
+    await recordAuditLog({ userId, action: "USER_2FA_RECOVERY_CODES", targetType: "User", targetId: userId });
+    return reply.send({ recoveryCodes: await renewRecoveryCodes(userId) });
+  });
+
+  app.post("/api/auth/2fa/disable", secured, async (req, reply) => {
+    const userId = await confirm(req, reply);
+    if (!userId) return reply;
+    await disableTwoFactor(userId);
+    await recordAuditLog({ userId, action: "USER_2FA_DISABLE", targetType: "User", targetId: userId });
+    return reply.send({ ok: true });
+  });
 }

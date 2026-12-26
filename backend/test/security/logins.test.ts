@@ -68,7 +68,7 @@ describe("login history", () => {
       expect((await app.inject({ url })).statusCode).toBe(401);
       expect((await app.inject({ url, headers: { cookie } })).statusCode).toBe(403);
     }
-    expect((await app.inject({ url: "/api/system/monitor", headers: asAdmin() })).json().processes[0].name).toBe("Website & Steuerung");
+    expect((await app.inject({ url: "/api/system/monitor", headers: asAdmin() })).json().processes[0].name).toBe("Website & control");
   });
 
   it("starts with the addresses of existing sessions once and forgets entries after 90 days", async () => {

@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MinecraftAccount } from "@prisma/client";
+import { randomUUID } from "node:crypto";
+import { MinecraftClient } from "../../src/minecraft/MinecraftClient.js";
 import { ClientManager } from "../../src/minecraft/ClientManager.js";
 import { prisma } from "../../src/database/prisma.js";
 import type { ClientStatus } from "../../src/minecraft/types.js";
@@ -61,4 +63,35 @@ it("awaits every shared-JVM bot stop before shutdown completes", async () => {
   expect(first).toHaveBeenCalledOnce(); expect(second).toHaveBeenCalledOnce();
   finishOne(); await Promise.resolve(); expect(finished).toBe(false);
   finishTwo(); await shutdown; expect(finished).toBe(true);
+});
+
+describe("accounts of disabled users", () => {
+  const created: string[] = [];
+  afterEach(async () => { await prisma.minecraftAccount.deleteMany(); await prisma.user.deleteMany({ where: { id: { in: created.splice(0) } } }); });
+  async function owned(status: "ACTIVE" | "DISABLED", name: string) {
+    const user = await prisma.user.create({ data: { username: `${name}-${randomUUID()}`, passwordHash: "x", status } });
+    created.push(user.id);
+    const row = await prisma.minecraftAccount.create({ data: { name, serverHost: "localhost", autoStart: true, createdById: user.id } });
+    return { user, row };
+  }
+
+  it("stay offline at startup while everyone else's come back", async () => {
+    await prisma.minecraftAccount.deleteMany();
+    const active = await owned("ACTIVE", "active"), disabled = await owned("DISABLED", "disabled");
+    const connect = vi.spyOn(MinecraftClient.prototype, "connect").mockImplementation(() => {});
+    const manager = new ClientManager();
+    await manager.loadAll();
+    expect(connect.mock.contexts).toEqual([manager.get(active.row.id)]);
+    expect(await prisma.minecraftAccount.findUnique({ where: { id: disabled.row.id } })).toMatchObject({ autoStart: false });
+  });
+
+  it("are stopped the moment the user is disabled, also while reconnecting", async () => {
+    const mine = await owned("ACTIVE", "mine"), other = await owned("ACTIVE", "other");
+    const manager = new ClientManager(), client = manager.register(mine.row), untouched = manager.register(other.row);
+    vi.spyOn(client, "getStatus").mockReturnValue({ id: mine.row.id, name: "mine", status: "RECONNECTING", serverHost: "localhost", serverPort: 25565 });
+    const stop = vi.spyOn(client, "disconnect").mockImplementation(() => {}), keep = vi.spyOn(untouched, "disconnect");
+    expect(await manager.stopAccountsOf(mine.user.id)).toBe(1);
+    expect(stop).toHaveBeenCalledOnce(); expect(keep).not.toHaveBeenCalled();
+    expect(await prisma.minecraftAccount.findMany({ orderBy: { name: "asc" }, select: { name: true, autoStart: true } })).toEqual([{ name: "mine", autoStart: false }, { name: "other", autoStart: true }]);
+  });
 });

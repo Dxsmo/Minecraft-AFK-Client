@@ -7,7 +7,7 @@ import type { BannedIp, LoginEntry, ManagedUser } from "../lib/types";
 const PAGE = 25;
 const MAX_ENTRIES = 1000;
 type Logins = { currentIp: string; hasMore: boolean; logins: LoginEntry[] };
-const dateTime = new Intl.DateTimeFormat("de-DE", { dateStyle: "short", timeStyle: "medium" });
+const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "short", timeStyle: "medium" });
 /** IPv6 bans always cover the whole connection (/64), shown the way routers print it. */
 const networkLabel = (network: string) => network.endsWith("::") ? `${network}/64` : network;
 
@@ -31,7 +31,7 @@ export function LoginSecurity({ users }: { users: ManagedUser[] }) {
       setData(logins); setBans(banned); setError(null);
     } catch (err) {
       if (signal?.aborted) return;
-      setError(err instanceof ApiError ? err.message : "Logins konnten nicht geladen werden");
+      setError(err instanceof ApiError ? err.message : "The logins could not be loaded");
       throw err;
     }
   }
@@ -40,24 +40,24 @@ export function LoginSecurity({ users }: { users: ManagedUser[] }) {
   async function change(action: () => Promise<string>) {
     setBusy(true); setError(null); setNotice(null);
     try { setNotice(await action()); await load(); return true; }
-    catch (err) { setError(err instanceof ApiError ? err.message : "Änderung konnte nicht gespeichert werden"); return false; }
+    catch (err) { setError(err instanceof ApiError ? err.message : "The change could not be saved"); return false; }
     finally { setBusy(false); }
   }
   const ban = (ip: string, reason?: string) => change(async () => {
     const result = await api.post<{ ip: string; endedSessions: number }>("/security/ip-bans", { ip, reason });
-    return `${networkLabel(result.ip)} ist gesperrt.${result.endedSessions ? ` ${result.endedSessions === 1 ? "Eine Anmeldung wurde" : `${result.endedSessions} Anmeldungen wurden`} sofort beendet.` : ""}`;
+    return `${networkLabel(result.ip)} is banned.${result.endedSessions ? ` ${result.endedSessions === 1 ? "One session was" : `${result.endedSessions} sessions were`} ended right away.` : ""}`;
   });
   const unban = (ip: string) => change(async () => {
     await api.delete(`/security/ip-bans/${encodeURIComponent(ip)}`);
-    return `${networkLabel(ip)} ist wieder freigegeben.`;
+    return `${networkLabel(ip)} is allowed again.`;
   });
 
   function banLogin(entry: LoginEntry) {
     // Everybody who successfully used this connection loses access: say so before.
     const names = [...new Set((data?.logins ?? []).filter(other => other.network === entry.network && other.success && other.username).map(other => other.username))];
-    const affected = names.length ? `\n\nVon dort hat sich angemeldet: ${names.join(", ")}` : "";
-    if (!confirm(`IP ${networkLabel(entry.network)} sperren?\n\nVon dort ist die Website dann nicht mehr erreichbar, laufende Anmeldungen werden sofort beendet.${affected}`)) return;
-    void ban(entry.ip, entry.username ? `Login als ${entry.username}` : undefined);
+    const affected = names.length ? `\n\nSigned in from there: ${names.join(", ")}` : "";
+    if (!confirm(`Ban IP ${networkLabel(entry.network)}?\n\nThe website can then no longer be reached from there, and running sessions end right away.${affected}`)) return;
+    void ban(entry.ip, entry.username ? `Login as ${entry.username}` : undefined);
   }
 
   return (
@@ -67,13 +67,13 @@ export function LoginSecurity({ users }: { users: ManagedUser[] }) {
           <div>
             <h2 id="login-history-title" className="text-lg font-semibold" style={{ color: "var(--text)" }}>Logins</h2>
             <p className="mt-0.5 text-sm" style={{ color: "var(--text-muted)" }}>
-              Alle Anmeldungen der letzten 90 Tage mit IP-Adresse{data ? `. Deine IP: ${data.currentIp}` : ""}
+              All logins of the last 90 days with IP address{data ? `. Your IP: ${data.currentIp}` : ""}
             </p>
           </div>
           <div>
-            <label className="label" htmlFor="login-user">Benutzer</label>
+            <label className="label" htmlFor="login-user">User</label>
             <select id="login-user" value={userId} onChange={event => { setUserId(event.target.value); setLimit(PAGE); }} className="input w-48">
-              <option value="">Alle Benutzer</option>
+              <option value="">All users</option>
               {users.map(user => <option key={user.id} value={user.id}>{user.username}</option>)}
             </select>
           </div>
@@ -83,65 +83,65 @@ export function LoginSecurity({ users }: { users: ManagedUser[] }) {
         <div className="card min-w-0 overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead><tr style={{ borderBottom: "1px solid var(--border)" }}>
-              <Th>Zeit</Th><Th>Benutzer</Th><Th>IP-Adresse</Th><Th>Gerät</Th><Th>Ergebnis</Th><Th>Aktion</Th>
+              <Th>Time</Th><Th>User</Th><Th>IP address</Th><Th>Device</Th><Th>Result</Th><Th>Action</Th>
             </tr></thead>
             <tbody>
               {(data?.logins ?? []).map(entry => (
                 <tr key={entry.id} style={{ borderTop: "1px solid var(--border)" }}>
-                  <Td label="Zeit"><span className="whitespace-nowrap tabular-nums">{dateTime.format(new Date(entry.createdAt))}</span></Td>
-                  <Td label="Benutzer"><span className="font-medium" style={{ color: entry.username ? "var(--text)" : "var(--text-subtle)" }}>{entry.username ?? "Unbekannter Name"}</span></Td>
-                  <Td label="IP-Adresse">
+                  <Td label="Time"><span className="whitespace-nowrap tabular-nums">{dateTime.format(new Date(entry.createdAt))}</span></Td>
+                  <Td label="User"><span className="font-medium" style={{ color: entry.username ? "var(--text)" : "var(--text-subtle)" }}>{entry.username ?? "Unknown name"}</span></Td>
+                  <Td label="IP address">
                     <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span className="break-all font-mono text-xs" style={{ color: "var(--text)" }}>{entry.ip}</span>
-                      {entry.own && <Badge>deine IP</Badge>}
-                      {entry.newNetwork && !entry.own && <Badge tone="warning" title="Erste Anmeldung dieses Benutzers von dieser IP">neue IP</Badge>}
-                      {entry.banned && <Badge tone="danger">gesperrt</Badge>}
+                      {entry.own && <Badge>your IP</Badge>}
+                      {entry.newNetwork && !entry.own && <Badge tone="warning" title="First login of this user from this IP">new IP</Badge>}
+                      {entry.banned && <Badge tone="danger">banned</Badge>}
                     </span>
                   </Td>
-                  <Td label="Gerät"><span title={entry.userAgent ?? undefined}>{deviceLabel(entry.userAgent)}</span></Td>
-                  <Td label="Ergebnis"><span style={{ color: entry.success ? "var(--text-muted)" : "var(--danger)" }}>{entry.success ? "Angemeldet" : "Fehlgeschlagen"}</span></Td>
-                  <Td label="Aktion">
-                    {entry.banned ? <button type="button" disabled={busy} onClick={() => void unban(entry.network)} className="btn btn-secondary btn-sm">Entsperren</button>
-                      : entry.own || entry.local ? <span className="text-xs" style={{ color: "var(--text-subtle)" }}>{entry.own ? "—" : "lokales Netz"}</span>
-                        : <button type="button" disabled={busy} onClick={() => banLogin(entry)} className="btn btn-danger btn-sm" aria-label={`IP ${entry.ip} sperren`}>IP sperren</button>}
+                  <Td label="Device"><span title={entry.userAgent ?? undefined}>{deviceLabel(entry.userAgent)}</span></Td>
+                  <Td label="Result"><span style={{ color: entry.success ? "var(--text-muted)" : "var(--danger)" }}>{entry.success ? "Signed in" : "Failed"}</span></Td>
+                  <Td label="Action">
+                    {entry.banned ? <button type="button" disabled={busy} onClick={() => void unban(entry.network)} className="btn btn-secondary btn-sm">Unban</button>
+                      : entry.own || entry.local ? <span className="text-xs" style={{ color: "var(--text-subtle)" }}>{entry.own ? "—" : "local network"}</span>
+                        : <button type="button" disabled={busy} onClick={() => banLogin(entry)} className="btn btn-danger btn-sm" aria-label={`Ban IP ${entry.ip}`}>Ban IP</button>}
                   </Td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {data?.logins.length === 0 && <Empty>Noch keine Logins aufgezeichnet.</Empty>}
-          {!data && !error && <Empty>Logins werden geladen…</Empty>}
+          {data?.logins.length === 0 && <Empty>No logins recorded yet.</Empty>}
+          {!data && !error && <Empty>Loading logins…</Empty>}
         </div>
         {data?.hasMore && limit < MAX_ENTRIES && <button type="button" className="btn btn-secondary btn-sm"
-          onClick={() => setLimit(current => Math.min(MAX_ENTRIES, current * 2))}>Ältere Logins anzeigen</button>}
+          onClick={() => setLimit(current => Math.min(MAX_ENTRIES, current * 2))}>Show older logins</button>}
       </section>
 
       <section className="space-y-3" aria-labelledby="ip-bans-title">
         <div>
-          <h2 id="ip-bans-title" className="text-lg font-semibold" style={{ color: "var(--text)" }}>Gesperrte IPs</h2>
+          <h2 id="ip-bans-title" className="text-lg font-semibold" style={{ color: "var(--text)" }}>Banned IPs</h2>
           <p className="mt-0.5 text-sm" style={{ color: "var(--text-muted)" }}>
-            Von diesen Adressen ist die Website nicht erreichbar. Nach 15 falschen Passwörtern in 10 Minuten wird eine IP automatisch gesperrt.
+            The website cannot be reached from these addresses. An IP is banned automatically after 15 failed logins in 10 minutes.
           </p>
         </div>
         <BanForm busy={busy} onBan={ban} />
         <div className="card min-w-0 overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead><tr style={{ borderBottom: "1px solid var(--border)" }}>
-              <Th>IP-Adresse</Th><Th>Grund</Th><Th>Gesperrt von</Th><Th>Seit</Th><Th>Aktion</Th>
+              <Th>IP address</Th><Th>Reason</Th><Th>Banned by</Th><Th>Since</Th><Th>Action</Th>
             </tr></thead>
             <tbody>
               {(bans ?? []).map(entry => (
                 <tr key={entry.ip} style={{ borderTop: "1px solid var(--border)" }}>
-                  <Td label="IP-Adresse"><span className="break-all font-mono text-xs" style={{ color: "var(--text)" }}>{networkLabel(entry.ip)}</span></Td>
-                  <Td label="Grund">{entry.reason || "—"}</Td>
-                  <Td label="Von">{entry.auto ? "automatisch" : entry.createdBy?.username ?? "manuell"}</Td>
-                  <Td label="Seit">{dateTime.format(new Date(entry.createdAt))}</Td>
-                  <Td label="Aktion"><button type="button" disabled={busy} onClick={() => void unban(entry.ip)} className="btn btn-secondary btn-sm">Entsperren</button></Td>
+                  <Td label="IP address"><span className="break-all font-mono text-xs" style={{ color: "var(--text)" }}>{networkLabel(entry.ip)}</span></Td>
+                  <Td label="Reason">{entry.reason || "—"}</Td>
+                  <Td label="By">{entry.auto ? "automatic" : entry.createdBy?.username ?? "manual"}</Td>
+                  <Td label="Since">{dateTime.format(new Date(entry.createdAt))}</Td>
+                  <Td label="Action"><button type="button" disabled={busy} onClick={() => void unban(entry.ip)} className="btn btn-secondary btn-sm">Unban</button></Td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {bans?.length === 0 && <Empty>Keine gesperrten IPs.</Empty>}
+          {bans?.length === 0 && <Empty>No banned IPs.</Empty>}
         </div>
       </section>
     </>
@@ -158,14 +158,14 @@ function BanForm({ busy, onBan }: { busy: boolean; onBan: (ip: string, reason?: 
   return (
     <form onSubmit={event => void submit(event)} className="card flex flex-wrap items-end gap-3 p-4" autoComplete="off">
       <div>
-        <label className="label" htmlFor="ban-ip">IP-Adresse</label>
+        <label className="label" htmlFor="ban-ip">IP address</label>
         <input id="ban-ip" required value={ip} onChange={event => setIp(event.target.value)} placeholder="203.0.113.7" className="input w-48" autoComplete="off" />
       </div>
       <div>
-        <label className="label" htmlFor="ban-reason">Grund (optional)</label>
+        <label className="label" htmlFor="ban-reason">Reason (optional)</label>
         <input id="ban-reason" value={reason} onChange={event => setReason(event.target.value)} maxLength={200} className="input w-56" autoComplete="off" />
       </div>
-      <button type="submit" disabled={busy} className="btn btn-primary">IP sperren</button>
+      <button type="submit" disabled={busy} className="btn btn-primary">Ban IP</button>
     </form>
   );
 }

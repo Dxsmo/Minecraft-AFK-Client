@@ -54,8 +54,8 @@ export function useWebsiteUpdates(userId: string | undefined) {
         if (active) {
           if (failure instanceof ApiError && failure.status === 409) {
             response = null; pendingRead = null; setData(null);
-            setError("Die Ankündigung wurde aktualisiert. Bitte erneut laden.");
-          } else setError("Der Gelesen-Status konnte nicht gespeichert werden. Bitte erneut versuchen.");
+            setError("The announcement was updated. Please reload.");
+          } else setError("The read status could not be saved. Please try again.");
         }
       } finally { saving = false; }
     }
@@ -74,7 +74,7 @@ export function useWebsiteUpdates(userId: string | undefined) {
         setData(response); setError(null);
         if (run.open) void read();
       } catch {
-        if (active && !response) setError("Die Updates konnten nicht geladen werden. Bitte erneut versuchen.");
+        if (active && !response) setError("The updates could not be loaded. Please try again.");
       } finally {
         refreshing = false;
         if (active) setLoading(false);

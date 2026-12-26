@@ -60,7 +60,7 @@ export class MineflayerGateway implements GameGateway {
 
   async inventory(): Promise<GameInventory> {
     const window = this.bot.currentWindow ?? this.bot.inventory;
-    if (!window) throw new Error("Inventar wird noch synchronisiert");
+    if (!window) throw new Error("inventory is still synchronizing");
     const container = !!this.bot.currentWindow;
     const slots: GameSlot[] = [];
     window.slots.forEach((item, slot) => {
@@ -80,13 +80,13 @@ export class MineflayerGateway implements GameGateway {
 
   private menu(id: string): Window {
     const window = this.bot.currentWindow;
-    if (!window || this.identity(window) !== id) throw new Error("Menü wurde inzwischen geschlossen oder ersetzt");
+    if (!window || this.identity(window) !== id) throw new Error("the menu was closed or replaced in the meantime");
     return window;
   }
 
   async click(id: string, slot: number, action: "transfer" | "drop" | "left"): Promise<void> {
     const window = this.menu(id);
-    if (!Number.isInteger(slot) || slot < 0 || slot >= window.slots.length) throw new Error("Ungültiger Inventarplatz");
+    if (!Number.isInteger(slot) || slot < 0 || slot >= window.slots.length) throw new Error("invalid inventory slot");
     await this.bot.clickWindow(slot, action === "drop" ? 1 : 0, action === "transfer" ? 1 : action === "drop" ? 4 : 0);
   }
 
@@ -176,7 +176,7 @@ export class MineflayerGateway implements GameGateway {
   private async digLooked(block: { position: Vec3; name: string }, face: number): Promise<boolean> {
     const bot = this.bot;
     const ms = bot.digTime(block as never);
-    if (!Number.isFinite(ms)) throw new Error(`Abbauzeit für ${block.name} ist unendlich`);
+    if (!Number.isFinite(ms)) throw new Error(`${block.name} cannot be broken`);
     const location = block.position.clone();
     const send = (status: number) => bot._client.write("block_dig", { status, location, face, sequence: ++this.digSequence });
     send(0); bot.swingArm("right");

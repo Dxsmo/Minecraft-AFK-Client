@@ -3,7 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState, type PointerEvent as React
 const HOUR = 60 * 60_000;
 /** A longer gap (restart, tab of an old deployment) is a break in the line, not a straight connection. */
 const MAX_GAP = 60_000;
-const clock = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit" });
+const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 export type LoadPoint = { at: number; value: number };
 
 /** One value over the last hour on a fixed 0–100 scale, so all charts on the page compare directly. */
@@ -47,12 +47,12 @@ export function LoadChart({ points, label, format, limit }: { points: LoadPoint[
   return (
     <div>
       <p className="mb-1 flex justify-between text-xs tabular-nums" style={{ color: "var(--text-subtle)" }}>
-        <span>{active ? `${clock.format(active.at)} Uhr` : "Letzte Stunde"}</span>
-        <span style={{ color: active ? "var(--text)" : undefined }}>{active ? format(active.value) : values.length ? `höchstens ${format(Math.max(...values))}` : ""}</span>
+        <span>{active ? clock.format(active.at) : "Last hour"}</span>
+        <span style={{ color: active ? "var(--text)" : undefined }}>{active ? format(active.value) : values.length ? `max. ${format(Math.max(...values))}` : ""}</span>
       </p>
       <svg ref={svgRef} className="block w-full rounded-md focus-visible:outline-2 focus-visible:outline-offset-2" height={height} viewBox={`0 0 ${width} ${height}`} role="img" tabIndex={0}
         style={{ outlineColor: "var(--accent)", touchAction: "pan-y" }}
-        aria-label={values.length ? `${label}, letzte Stunde: zwischen ${format(Math.min(...values))} und ${format(Math.max(...values))}` : `${label}: noch kein Verlauf`}
+        aria-label={values.length ? `${label}, last hour: between ${format(Math.min(...values))} and ${format(Math.max(...values))}` : `${label}: no history yet`}
         onPointerMove={select} onPointerDown={select} onPointerLeave={() => setSelected(null)} onBlur={() => setSelected(null)}
         onKeyDown={event => {
           if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;

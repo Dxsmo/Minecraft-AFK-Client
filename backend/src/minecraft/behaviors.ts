@@ -62,10 +62,15 @@ const PAY_SETTLE_MS = 750;
 /** Preparing (teleport, open menus) may take this long before the day is skipped. */
 const PAY_START_LIMIT_MS = 60_000;
 const PAY_BALANCE_TIMEOUT_MS = 15_000;
-/** Between the two /pay commands and after the last one. */
+/** Between the two /pay commands; the second one confirms the first. */
 const PAY_GAP_MS = 1000;
+/** Before /bal checks the result. */
+const PAY_CHECK_MS = 2000;
+/** Up to this much may stay on the account; more means that the payment did not go through. */
+const PAY_REST_LIMIT = 10_000;
+const PAY_MAX_ROUNDS = 3;
 type Payment = { name: string; startAt: number; deadline: number; step: "prepare" | "ask" | "balance" | "pay"; next: number;
-  amount: string | null; sent: number; resumeSpawner: "manual" | "interval" | null };
+  amount: string | null; sent: number; rounds: number; resumeSpawner: "manual" | "interval" | null };
 type KeepShift = { itemId: string; count: number; at: number };
 type Keep = { requested: number; menu: string | null; opened: number; layout: Set<number> | null; button: string | null;
   nextClick: number; lastClick: number; shifts: Map<number, KeepShift>; settling: number | null };
@@ -133,7 +138,7 @@ export class AutomationBehaviors {
     }
     // Switching the interval on (or changing it) empties right away, then every interval.
     if (this.spawnerInterval && (!wasInterval || previousMinutes !== config.spawner_interval_minutes)) this.nextIntervalAt = this.clock();
-    if (this.spawner && !this.spawnerActive) await this.stopSpawner("Spawner-Entleerer deaktiviert; Menü geschlossen");
+    if (this.spawner && !this.spawnerActive) await this.stopSpawner("Spawner emptier turned off; menu closed");
   }
 
   /** Menu id of the kept /sell menu while it is open (auto button may keep working there). */
@@ -174,7 +179,7 @@ export class AutomationBehaviors {
     if (this.commands.length >= 32) {
       if (now - this.lastQueueWarning >= 30_000) {
         this.lastQueueWarning = now;
-        this.emit({ type: "warning", message: "Befehlswarteschlange voll; weitere Befehle vorerst verworfen" });
+        this.emit({ type: "warning", message: "Command queue is full; further commands are dropped for now" });
       }
       return;
     }
@@ -239,7 +244,7 @@ export class AutomationBehaviors {
       // Sent alongside whatever runs (an open spawner menu stays open).
       const text = this.quietCommands.shift()!;
       try { await this.dispatch(text); this.emit({ type: "behavior_log", message: `Command dispatched: ${text}` }); }
-      catch (error) { this.emit({ type: "warning", message: `Befehl ${text} fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}` }); }
+      catch (error) { this.emit({ type: "warning", message: `Command ${text} failed:  ${error instanceof Error ? error.message : String(error)}` }); }
     }
     if (this.commands.length) {
       const command = this.commands[0];
@@ -251,7 +256,7 @@ export class AutomationBehaviors {
       this.commands.shift();
       try { await this.runCommand(command); }
       catch (error) {
-        this.emit({ type: "warning", message: `Befehl ${command.text ?? command.type} fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}. Bei einem Timeout vor erneutem Senden die Serverantwort prüfen.` });
+        this.emit({ type: "warning", message: `Command ${command.text ?? command.type} failed:  ${error instanceof Error ? error.message : String(error)}. After a timeout, check the server's answer before sending it again.` });
       }
       return;
     }
@@ -280,7 +285,7 @@ export class AutomationBehaviors {
 
   private async dispatch(text: string, automatic = false): Promise<void> {
     if (automatic && text !== "/sell") throw new Error("Automatic commands are limited to /sell");
-    if (isBlockedAfkCommand(text)) { this.emit({ type: "warning", message: AFK_BLOCK_MESSAGE }); throw new Error("/afk ist gesperrt"); }
+    if (isBlockedAfkCommand(text)) { this.emit({ type: "warning", message: AFK_BLOCK_MESSAGE }); throw new Error("/afk is blocked"); }
     await this.game.chat(text);
     if (this.ownBudget) this.chatBudget.record();
     if (!automatic) this.commandCredits--;
@@ -350,7 +355,7 @@ export class AutomationBehaviors {
   startPayment(name: string, delayMs = 0): void {
     if (this.payment) return;
     const startAt = this.clock() + Math.max(0, delayMs);
-    this.payment = { name, startAt, deadline: startAt + PAY_START_LIMIT_MS, step: "prepare", next: 0, amount: null, sent: 0, resumeSpawner: null };
+    this.payment = { name, startAt, deadline: startAt + PAY_START_LIMIT_MS, step: "prepare", next: 0, amount: null, sent: 0, rounds: 0, resumeSpawner: null };
   }
 
   /** Everything paused for the payment continues where it left off. */
@@ -367,20 +372,25 @@ export class AutomationBehaviors {
   private async tickPayment(payment: Payment, now: number): Promise<void> {
     if (now < payment.next) return;
     if (payment.step === "balance") {
-      if (payment.amount === null) {
-        if (now >= payment.deadline) this.endPayment(payment, "keine Antwort auf /bal erhalten; heute wird nichts überwiesen");
+      const { amount, rounds } = payment;
+      if (amount === null) {
+        if (now < payment.deadline) return;
+        this.endPayment(payment, rounds ? "no answer to /bal, so the result could not be checked" : "no answer to /bal; nothing is paid");
         return;
       }
-      if (payment.amount === "unreadable") { this.endPayment(payment, "Kontostand hat ein unbekanntes Format; heute wird nichts überwiesen"); return; }
-      if (payment.amount === "0") { this.endPayment(payment, "Kontostand ist 0; nichts zu überweisen", "behavior_log"); return; }
-      payment.step = "pay";
+      if (amount === "unreadable") { this.endPayment(payment, `the balance has an unknown format; ${rounds ? "the result could not be checked" : "nothing is paid"}`); return; }
+      if (amount === "0" && !rounds) { this.endPayment(payment, "the balance is 0; nothing to pay", "behavior_log"); return; }
+      if (rounds && Number(amount) <= PAY_REST_LIMIT) { this.endPayment(payment, `paid to ${payment.name}; $${amount} left on this account`, "behavior_log"); return; }
+      if (rounds >= PAY_MAX_ROUNDS) { this.endPayment(payment, `gave up after ${rounds} attempts; $${amount} is still on this account`); return; }
+      if (rounds) this.emit({ type: "warning", message: `Auto Pay: $${amount} is still on this account; trying again (${rounds + 1}/${PAY_MAX_ROUNDS})` });
+      payment.step = "pay"; payment.sent = 0; payment.rounds++;
     }
     if (payment.step === "pay" && payment.sent === 2) {
-      this.endPayment(payment, `/pay an ${payment.name} über ${payment.amount} zweimal gesendet`, "behavior_log");
-      return;
+      // Both commands are out: ask again whether the money is really gone.
+      payment.step = "ask"; payment.amount = null; payment.deadline = now + PAY_START_LIMIT_MS;
     }
     if (payment.step !== "pay" && now >= payment.deadline) {
-      this.endPayment(payment, "Account war um 00:00 nicht bereit; heute wird nichts überwiesen");
+      this.endPayment(payment, "the account was not ready; nothing is paid");
       return;
     }
     if (payment.step === "prepare") {
@@ -400,9 +410,11 @@ export class AutomationBehaviors {
     const text = payment.step === "ask" ? "/bal" : `/pay ${payment.name} ${payment.amount} confirm`;
     // Set first: the answer can arrive before the send call returns.
     if (payment.step === "ask") { payment.step = "balance"; payment.deadline = now + PAY_BALANCE_TIMEOUT_MS; }
-    else { payment.sent++; payment.next = now + PAY_GAP_MS; }
+    else { payment.sent++; payment.next = now + (payment.sent === 2 ? PAY_CHECK_MS : PAY_GAP_MS); }
+    // Typed commands keep their own allowance and go out right after the payment.
+    this.commandCredits++;
     try { await this.dispatch(text); }
-    catch (error) { this.endPayment(payment, `${text} konnte nicht gesendet werden: ${error instanceof Error ? error.message : String(error)}`); return; }
+    catch (error) { this.endPayment(payment, `${text} could not be sent: ${error instanceof Error ? error.message : String(error)}`); return; }
     this.emit({ type: "behavior_log", message: `Command dispatched: ${text}` });
   }
 
@@ -415,7 +427,7 @@ export class AutomationBehaviors {
     if (now >= task.deadline) {
       if (task.menu) await this.closeOwned(task.menu);
       this.foreground = null;
-      this.emit({ type: "warning", message: `Desmo: SELL MULTI nicht vollständig lesbar (10s Timeout); ${this.describeMultiplierMenu(inventory, task)}; keine unvollständigen Ergebnisse ausgegeben` });
+      this.emit({ type: "warning", message: `Desmo: SELL MULTI could not be read completely (10s timeout); ${this.describeMultiplierMenu(inventory, task)}; incomplete results are not shown` });
       return;
     }
     if (!inventory.containerSlots.length) { if (task.menu) this.foreground = null; return; }
@@ -440,13 +452,13 @@ export class AutomationBehaviors {
   }
 
   private describeMultiplierMenu(inventory: GameInventory, task: Foreground): string {
-    if (!inventory.containerSlots.length || inventory.menuId === task.previousMenu) return "kein Menü geöffnet";
+    if (!inventory.containerSlots.length || inventory.menuId === task.previousMenu) return "no menu open";
     const entries = this.multiplierEntries(inventory);
     const bounded = (text: string) => Array.from(plain(text).replace(/[\r\n]/g, " ")).slice(0, 160).join("");
-    let detail = `Titel ${JSON.stringify(bounded(inventory.title))}; ${inventory.containerSlots.length} GUI-Slots; Tooltips vollständig ${entries.filter(Boolean).length}/9`;
+    let detail = `title ${JSON.stringify(bounded(inventory.title))}; ${inventory.containerSlots.length} GUI slots; complete tooltips ${entries.filter(Boolean).length}/9`;
     const first = entries.findIndex(entry => !entry);
     const slot = first >= 0 ? inventory.slots.find(item => item.slot === inventory.containerSlots[first]) : undefined;
-    if (first >= 0) detail += slot ? `; Slot ${first + 1}: Name ${JSON.stringify(bounded(slot.displayName))}, Lore ${JSON.stringify(slot.tooltipLines.slice(0, 6).map(bounded))}` : `; Slot ${first + 1} leer`;
+    if (first >= 0) detail += slot ? `; slot ${first + 1}: name ${JSON.stringify(bounded(slot.displayName))}, lore ${JSON.stringify(slot.tooltipLines.slice(0, 6).map(bounded))}` : `; slot ${first + 1} empty`;
     return detail;
   }
 
@@ -464,8 +476,8 @@ export class AutomationBehaviors {
   private async startSpawner(manual: boolean, previousMenu?: string): Promise<void> {
     const generation = this.generation;
     if (!this.spawnerActive) {
-      this.emit({ type: "warning", message: this.cfg.spawner_enabled ? "Spawner: kein Spawner-Typ in den Einstellungen gewählt"
-        : "Spawner: Spawner-Entleerer ist in den Einstellungen deaktiviert" });
+      this.emit({ type: "warning", message: this.cfg.spawner_enabled ? "Spawner: no spawner type selected in the settings"
+        : "Spawner: the spawner emptier is turned off in the settings" });
       return;
     }
     // A kept /sell menu is closed for the run and reopened afterwards.
@@ -482,9 +494,9 @@ export class AutomationBehaviors {
     const now = this.clock();
     if (!opened) {
       const label = getSpawnerType(this.cfg.spawner_type ?? "")?.label ?? this.cfg.spawner_type;
-      const reason = skip.size ? `kein ${label}-Spawner in Reichweite (${skip.size} andere${skip.size === 1 ? "r" : ""} Spawner geprüft)` : "kein erreichbarer Spawner gefunden";
+      const reason = skip.size ? `no ${label} spawner in reach (${skip.size} other spawner${skip.size === 1 ? "" : "s"} checked)` : "no spawner in reach";
       if (manual) this.emit({ type: "warning", message: `Spawner: ${reason}` });
-      else this.spawnerWarning(`Spawner: ${reason}; nächster Versuch beim nächsten Intervall`);
+      else this.spawnerWarning(`Spawner: ${reason}; next try at the next interval`);
       return;
     }
     this.spawner = { manual, position: opened, deadline: now + SPAWNER_ONCE_LIMIT_MS, requested: now, releaseTried: false,
@@ -560,7 +572,7 @@ export class AutomationBehaviors {
       if (pageButton && !sellStacks.length && !otherStacks.length) return { kind: "drop_page", slot: pageButton.slot };
       // 4. Otherwise click one stack into the inventory; step 1 drops it next.
       if (playerItems.length < inventory.playerSlots.length) return { kind: "take", slot: dropStacks[0].slot };
-      return { kind: "idle", reason: "Spawner: Inventar ist voll; kann keine Drop-Items aus dem Spawner nehmen" };
+      return { kind: "idle", reason: "Spawner: inventory is full; cannot take drop items out of the spawner" };
     }
     // 5. Only sell items left on the page: sell them.
     if (sellButton && sellStacks.length && !otherStacks.length && now - job.lastSell >= 3000) {
@@ -579,7 +591,7 @@ export class AutomationBehaviors {
       if (job.menu) {
         // Closed by the server, a teleport or a player.
         this.spawnerEnded();
-        this.emit({ type: "behavior_log", message: "Spawner-Menü wurde geschlossen; Durchlauf beendet" });
+        this.emit({ type: "behavior_log", message: "Spawner menu was closed; run ended" });
         return;
       }
       if (!job.releaseTried && this.cfg.crouch_enabled && now - job.requested >= 1500) {
@@ -592,7 +604,7 @@ export class AutomationBehaviors {
       }
       if (now - job.requested >= 4000) {
         this.spawnerEnded();
-        this.spawnerWarning("Spawner: Spawner-Menü hat sich nicht geöffnet", 0);
+        this.spawnerWarning("Spawner: the spawner menu did not open", 0);
         return;
       }
       job.next = now + 100;
@@ -601,11 +613,11 @@ export class AutomationBehaviors {
     if (job.menu && job.menu !== inventory.menuId) { this.spawnerEnded(); return; }
     if (!job.menu) {
       job.menu = inventory.menuId; job.opened = now;
-      this.emit({ type: "behavior_log", message: job.manual ? "Spawner geöffnet; Durchlauf gestartet" : "Spawner geöffnet; Intervall-Entleerung gestartet" });
+      this.emit({ type: "behavior_log", message: job.manual ? "Spawner opened; run started" : "Spawner opened; interval emptying started" });
     }
     if (now >= job.deadline) {
       await this.game.close(inventory.menuId); this.spawnerEnded();
-      this.emit({ type: "behavior_log", message: "Spawner: Durchlauf nach 2 Minuten beendet (Spawner produziert schneller als geleert wird); Menü geschlossen" });
+      this.emit({ type: "behavior_log", message: "Spawner: run ended after 2 minutes (it produces faster than it can be emptied); menu closed" });
       return;
     }
     const fingerprint = inventory.slots.map(slot => `${slot.slot}:${slot.itemId}:${slot.count}`).join("|");
@@ -615,7 +627,7 @@ export class AutomationBehaviors {
         if (++job.misses >= 5) {
           await this.game.close(inventory.menuId);
           this.spawnerEnded();
-          this.spawnerWarning("Spawner: Server reagiert nicht auf Klicks; Menü geschlossen", 0);
+          this.spawnerWarning("Spawner: the server does not react to clicks; menu closed", 0);
           return;
         }
       } else job.misses = 0;
@@ -631,7 +643,7 @@ export class AutomationBehaviors {
       await this.game.close(inventory.menuId);
       this.spawner = null;
       const label = getSpawnerType(this.cfg.spawner_type ?? "")?.label ?? this.cfg.spawner_type;
-      this.emit({ type: "behavior_log", message: `Spawner bei ${job.position} ist ein ${foreign.type}-Spawner, kein ${label}-Spawner (enthält ${foreign.item.replace(/^minecraft:/, "")}); suche einen anderen` });
+      this.emit({ type: "behavior_log", message: `Spawner at ${job.position} is a ${foreign.type} spawner, not a ${label} spawner (contains ${foreign.item.replace(/^minecraft:/, "")}); looking for another one` });
       await this.startSpawner(job.manual);
       return;
     }
@@ -639,7 +651,7 @@ export class AutomationBehaviors {
     if (action.kind === "idle") {
       if (action.reason) this.spawnerWarning(action.reason);
       await this.game.close(inventory.menuId); this.spawnerEnded();
-      this.emit({ type: "behavior_log", message: job.actions ? "Spawner aufgeräumt; Menü geschlossen" : "Spawner: nichts zu tun; Menü geschlossen" });
+      this.emit({ type: "behavior_log", message: job.actions ? "Spawner emptied; menu closed" : "Spawner: nothing to do; menu closed" });
       return;
     }
     if (action.kind === "sell") job.lastSell = now;
@@ -677,7 +689,7 @@ export class AutomationBehaviors {
       // Still synchronizing. If that lasts, opening /sell makes the server send everything again.
       this.unreadableSince ??= now;
       if (now - this.unreadableSince < KEEP_UNREADABLE_MS) return;
-      this.keepLog(`AutoSell: Inventar ist nicht lesbar (${error instanceof Error ? error.message : String(error)}); fordere es über /sell neu an`, "warning", 600_000);
+      this.keepLog(`AutoSell: inventory cannot be read (${error instanceof Error ? error.message : String(error)}); requesting it again through /sell`, "warning", 600_000);
       inventory = { menuId: "", title: "", containerSlots: [], playerSlots: [], slots: [] };
     }
     if (generation !== this.generation || !this.cfg.autosell_enabled) return;
@@ -693,7 +705,7 @@ export class AutomationBehaviors {
       if (keep) {
         if (now - keep.requested < 10_000) return;
         this.keep = null; this.nextKeepOpen = now + 5000;
-        this.keepLog("AutoSell: Verkaufsmenü hat nicht rechtzeitig geantwortet; versuche es weiter", "warning", 600_000);
+        this.keepLog("AutoSell: the sell menu did not answer in time; still trying", "warning", 600_000);
         await this.game.releaseHeldMenus?.();
         return;
       }
@@ -723,7 +735,7 @@ export class AutomationBehaviors {
         nextClick: now + this.keepIntervalMs, lastClick: -Infinity, shifts: new Map(), settling: null };
       if (!this.keepAnnounced) {
         this.keepAnnounced = true;
-        this.emit({ type: "behavior_log", message: `AutoSell: Verkaufsmenü bleibt offen; Items werden laufend hineingeschoben, Verkaufen-Button alle ${this.keepIntervalMs / 1000}s` });
+        this.emit({ type: "behavior_log", message: `AutoSell: the sell menu stays open; items are moved in continuously, sell button every ${this.keepIntervalMs / 1000}s` });
       }
     }
     const menu = inventory.menuId;
@@ -738,13 +750,13 @@ export class AutomationBehaviors {
         if (now - keep.opened < 1000) return;
         // Not the sell menu (e.g. a chest opened by a command): shift nothing into it.
         this.keep = null; this.nextKeepOpen = now + 5000;
-        this.keepLog(`AutoSell: Im geöffneten Menü liegt in Reihe 4, Slot 9 kein Verkaufen-Button; Menü geschlossen, versuche es weiter (Titel ${JSON.stringify(plain(inventory.title).slice(0, 60))}, ${inventory.containerSlots.length} Slots, belegt: ${top.slice(0, 12).map(slot => `${slot.slot}=${slot.itemId.replace(/^minecraft:/, "")}`).join(", ") || "nichts"})`, "warning", 600_000);
+        this.keepLog(`AutoSell: no sell button in row 4, slot 9 of the opened menu; menu closed, still trying (title ${JSON.stringify(plain(inventory.title).slice(0, 60))}, ${inventory.containerSlots.length} slots, filled: ${top.slice(0, 12).map(slot => `${slot.slot}=${slot.itemId.replace(/^minecraft:/, "")}`).join(", ") || "none"})`, "warning", 600_000);
         await this.game.close(menu).catch(() => {});
         return;
       }
       keep.layout = new Set(top.map(slot => slot.slot));
       keep.button = button.itemId;
-      this.keepLog(`AutoSell: Verkaufen-Button in Reihe 4, Slot 9: ${plain(button.displayName) || button.itemId} (${button.itemId.replace(/^minecraft:/, "")})`, "behavior_log", 3_600_000);
+      this.keepLog(`AutoSell: sell button in row 4, slot 9: ${plain(button.displayName) || button.itemId} (${button.itemId.replace(/^minecraft:/, "")})`, "behavior_log", 3_600_000);
     }
     const layout = keep.layout;
     const inMenu = (itemId: string) => top.some(slot => slot.itemId === itemId && !layout.has(slot.slot));

@@ -6,7 +6,7 @@ export interface AuthContextValue {
   user: CurrentUser | null;
   loading: boolean;
   dashboardProfile: ReturnType<typeof useDashboardPreferences>;
-  login: (username: string, password: string) => Promise<void>;
+  login: (username: string, password: string, code?: string) => Promise<void>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
 }

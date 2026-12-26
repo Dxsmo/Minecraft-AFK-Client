@@ -39,6 +39,8 @@ export function AccountSettingsPanel({
   const [spawnerIntervalMinutes, setSpawnerIntervalMinutes] = useState(account.spawnerIntervalMinutes ?? 15);
   const [autoPayEnabled, setAutoPayEnabled] = useState(account.autoPayEnabled ?? false);
   const [autoPayName, setAutoPayName] = useState(account.autoPayName ?? "");
+  const [paying, setPaying] = useState(false);
+  const [payMessage, setPayMessage] = useState<string | null>(null);
   const [assigned, setAssigned] = useState<Set<string>>(new Set(account.assignments.map((a) => a.userId)));
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -86,6 +88,21 @@ export function AccountSettingsPanel({
     }
   }
 
+  /** Uses the saved name, never one that is still being typed. */
+  async function payNow() {
+    if (!confirm(`Pay the whole balance of ${account.displayName || account.name} to ${account.autoPayName} now?`)) return;
+    setPaying(true);
+    setPayMessage(null);
+    try {
+      await api.post(`/minecraft/accounts/${account.id}/auto-pay`);
+      setPayMessage("Started. The result appears in the console.");
+    } catch (err) {
+      setPayMessage(err instanceof ApiError ? err.message : "The payment could not be started");
+    } finally {
+      setPaying(false);
+    }
+  }
+
   async function applyVersion(newVersion: string) {
     setVersion(newVersion);
     setVersionSaving(true);
@@ -126,7 +143,7 @@ export function AccountSettingsPanel({
       on: crouchEnabled,
     },
     { id: "autosell", label: "Auto-sell", icon: "tag", on: autoSellEnabled },
-    { id: "autopay", label: "Auto Pay", icon: "coin", on: autoPayEnabled && payNameValid, meta: autoPayEnabled ? (payNameValid ? `an ${autoPayName.trim()}` : "Name fehlt") : "aus" },
+    { id: "autopay", label: "Auto Pay", icon: "coin", on: autoPayEnabled && payNameValid, meta: autoPayEnabled ? (payNameValid ? `to ${autoPayName.trim()}` : "Name missing") : "off" },
     { id: "autobutton", label: "Auto button", icon: "activity", on: autoButton !== "OFF" },
     {
       id: "spawner",
@@ -134,8 +151,8 @@ export function AccountSettingsPanel({
       icon: "cube",
       on: spawnerEnabled && spawnerType !== "",
       meta: spawnerEnabled
-        ? [getSpawnerType(spawnerType)?.label, spawnerMode === "INTERVAL" ? `alle ${formatMinutes(spawnerIntervalMinutes)}` : "manuell"].filter(Boolean).join(" · ")
-        : "aus",
+        ? [getSpawnerType(spawnerType)?.label, spawnerMode === "INTERVAL" ? `every ${formatMinutes(spawnerIntervalMinutes)}` : "manual"].filter(Boolean).join(" · ")
+        : "off",
     },
     ...(canManageAccess ? [{ id: "users", label: "Access", icon: "users" as CatIcon, meta: `${assigned.size} assigned` }] : []),
   ];
@@ -157,7 +174,7 @@ export function AccountSettingsPanel({
         </div>
         {account.createdBy && (
           <div className="desktop-only flex shrink-0 items-center gap-1.5 text-[11px]">
-            <span style={{ color: "var(--text-subtle)" }}>Erstellt von</span>
+            <span style={{ color: "var(--text-subtle)" }}>Created by</span>
             <span
               className="rounded-full px-2 py-0.5 font-semibold"
               style={{ backgroundColor: "var(--accent-soft)", color: "var(--accent)" }}
@@ -278,15 +295,15 @@ export function AccountSettingsPanel({
 
             {active.id === "autobutton" && (
               <fieldset className="space-y-3">
-                <legend className="label">Maustaste dauerhaft halten</legend>
+                <legend className="label">Hold a mouse button</legend>
                 <p className="text-xs" style={{ color: "var(--text-subtle)" }}>
-                  Bleibt nach Teleports, Weltwechseln und erneuter Verbindung aktiv.
+                  Stays active after teleports, world changes and reconnects.
                 </p>
                 <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Auto button">
                   {([
-                    ["OFF", "Aus"],
-                    ["RIGHT", "Rechter Mausklick"],
-                    ["LEFT", "Linker Mausklick"],
+                    ["OFF", "Off"],
+                    ["RIGHT", "Right click"],
+                    ["LEFT", "Left click"],
                   ] as const).map(([value, label]) => (
                     <label key={value} className="cursor-pointer rounded-lg border px-3 py-3 text-center text-sm focus-within:ring-2"
                       style={{ borderColor: autoButton === value ? "var(--accent)" : "var(--border)",
@@ -305,12 +322,12 @@ export function AccountSettingsPanel({
               <>
                 <Toggle
                   label="Enabled"
-                  description="Öffnet /sell und lässt das Menü offen. Alle Items werden laufend so schnell wie möglich hineingeschoben; das Intervall bestimmt, wie oft der Verkaufen-Button gedrückt wird. Ist das Menü voll, wird sofort verkauft. Bei einem Command wird der laufende Verkauf noch abgeschlossen, danach geht es direkt weiter."
+                  description="Opens /sell and keeps the menu open. All items are moved in as fast as possible; the interval sets how often the sell button is pressed. A full menu is sold right away. A command waits for the running sale, then selling continues."
                   checked={autoSellEnabled}
                   onChange={setAutoSellEnabled}
                 />
-                <p className="text-xs text-slate-400">AutoSell verwendet ausschließlich /sell.</p>
-                <Field label="Verkaufen-Button alle">
+                <p className="text-xs text-slate-400">Auto-sell only uses /sell.</p>
+                <Field label="Press sell button every">
                   <NumberInput value={autoSellIntervalSeconds} onChange={setAutoSellIntervalSeconds} min={0.25} max={3600} step={0.05} suffix="s" />
                 </Field>
               </>
@@ -319,18 +336,18 @@ export function AccountSettingsPanel({
             {active.id === "autopay" && (
               <>
                 <Toggle
-                  label="Auto Pay aktivieren"
-                  description="Überweist jeden Tag um 00:00 Uhr (deutsche Zeit) das gesamte Geld dieses Accounts. Auto-Sell, Spawner und Auto button pausieren dafür ein paar Sekunden. Ist der Account um 00:00 offline, wird der Tag ausgelassen."
+                  label="Enable Auto Pay"
+                  description="Pays all the money of this account every day at 00:00 (German time). Auto-sell, spawner and auto button pause for a few seconds. If the account is offline at 00:00, the day is skipped."
                   checked={autoPayEnabled}
                   onChange={setAutoPayEnabled}
                 />
                 <div>
-                  <label className="label" htmlFor="auto-pay-name">Minecraft-Name des Empfängers</label>
+                  <label className="label" htmlFor="auto-pay-name">Minecraft name of the receiver</label>
                   <input
                     id="auto-pay-name"
                     value={autoPayName}
                     onChange={(e) => setAutoPayName(e.target.value)}
-                    placeholder="z. B. Desmo oder .BedrockName"
+                    placeholder="e.g. Desmo or .BedrockName"
                     maxLength={32}
                     autoComplete="off"
                     autoCapitalize="off"
@@ -338,34 +355,42 @@ export function AccountSettingsPanel({
                     className="input"
                   />
                   {autoPayName.trim() !== "" && !payNameValid ? (
-                    <p className="mt-1 text-xs" style={{ color: "var(--danger)" }}>Nur Buchstaben, Zahlen, _ und - (Bedrock-Namen mit Punkt davor), ohne Leerzeichen.</p>
+                    <p className="mt-1 text-xs" style={{ color: "var(--danger)" }}>Only letters, numbers, _ and - (Bedrock names start with a dot), no spaces.</p>
                   ) : autoPayEnabled && !payNameValid ? (
-                    <p className="mt-1 text-xs" style={{ color: "var(--text-subtle)" }}>Ohne Namen wird nichts überwiesen.</p>
+                    <p className="mt-1 text-xs" style={{ color: "var(--text-subtle)" }}>Nothing is paid without a name.</p>
                   ) : null}
                 </div>
                 <div className="text-xs" style={{ color: "var(--text-subtle)" }}>
-                  <p className="mb-1">Ablauf in der Konsole:</p>
-                  <ol className="list-decimal space-y-0.5 pl-5 font-mono" style={{ color: "var(--text-muted)" }}>
-                    <li>/bal</li>
-                    <li>/pay {payNameValid ? autoPayName.trim() : "Name"} Summe confirm</li>
-                    <li>/pay {payNameValid ? autoPayName.trim() : "Name"} Summe confirm</li>
+                  <p className="mb-1">What happens:</p>
+                  <ol className="list-decimal space-y-0.5 pl-5" style={{ color: "var(--text-muted)" }}>
+                    <li><span className="font-mono">/bal</span> reads the balance</li>
+                    <li><span className="font-mono">/pay {payNameValid ? autoPayName.trim() : "name"} amount confirm</span>, twice in a row</li>
+                    <li><span className="font-mono">/bal</span> checks the result. If more than $10,000 is left, step 2 runs again, 3 times at most.</li>
                   </ol>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button type="button" className="btn btn-secondary btn-sm" disabled={!account.autoPayName || paying} onClick={() => void payNow()}>
+                    {paying ? "Starting…" : "Pay now"}
+                  </button>
+                  <span className="text-xs" role="status" style={{ color: "var(--text-subtle)" }}>
+                    {payMessage ?? (account.autoPayName ? `Pays everything to ${account.autoPayName} right away.` : "Save a name first to pay right away.")}
+                  </span>
                 </div>
               </>
             )}
 
             {active.id === "spawner" && (
               <>
-                <Toggle label="Spawner-Entleerer aktivieren" checked={spawnerEnabled} onChange={setSpawnerEnabled} />
+                <Toggle label="Enable spawner emptier" checked={spawnerEnabled} onChange={setSpawnerEnabled} />
 
                 {/* Everything below only takes effect while the emptier is switched on. */}
                 <fieldset disabled={!spawnerEnabled} className="space-y-4" style={{ opacity: spawnerEnabled ? 1 : 0.45, transition: "opacity 0.15s ease" }}>
                 <fieldset className="space-y-2">
-                  <legend className="label">Entleerung</legend>
-                  <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Spawner-Entleerung">
+                  <legend className="label">Emptying</legend>
+                  <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Spawner emptying">
                     {([
-                      ["INTERVAL", "Per Intervall"],
-                      ["ONCE", "Manuell per Button"],
+                      ["INTERVAL", "At an interval"],
+                      ["ONCE", "Manually by button"],
                     ] as const).map(([value, label]) => (
                       <label key={value} className="cursor-pointer rounded-lg border px-3 py-3 text-sm focus-within:ring-2"
                         style={{ borderColor: spawnerMode === value ? "var(--accent)" : "var(--border)",
@@ -381,7 +406,7 @@ export function AccountSettingsPanel({
 
                 {spawnerMode === "INTERVAL" && (
                   <div className="space-y-2">
-                    <Field label="Intervall">
+                    <Field label="Interval">
                       <NumberInput value={spawnerIntervalMinutes} onChange={(v) => setSpawnerIntervalMinutes(clampMinutes(v))} min={1} max={SPAWNER_INTERVAL_MAX_MINUTES} step={1} suffix="min" />
                     </Field>
                     <input
@@ -392,18 +417,18 @@ export function AccountSettingsPanel({
                       step={1}
                       value={spawnerIntervalMinutes}
                       onChange={(e) => setSpawnerIntervalMinutes(clampMinutes(Number(e.target.value)))}
-                      aria-label="Intervall in Minuten"
+                      aria-label="Interval in minutes"
                     />
                     <div className="flex justify-between text-xs" style={{ color: "var(--text-muted)" }}>
                       <span>1 min</span>
-                      <span style={{ color: "var(--accent)" }}>alle {formatMinutes(spawnerIntervalMinutes)}</span>
+                      <span style={{ color: "var(--accent)" }}>every {formatMinutes(spawnerIntervalMinutes)}</span>
                       <span>24 h</span>
                     </div>
                   </div>
                 )}
 
                 <div>
-                  <label className="label">Spawner-Typ</label>
+                  <label className="label">Spawner type</label>
                   <div className="spawner-grid">
                     {SPAWNER_TYPES.map((type) => {
                       const selected = spawnerType === type.id;
@@ -426,7 +451,7 @@ export function AccountSettingsPanel({
                 {/* Per-item drop/sell picker, revealed once a type is chosen. */}
                 {selectedSpawner && (
                   <div className="spawner-items">
-                    <label className="label">Items im {selectedSpawner.label}-Spawner</label>
+                    <label className="label">Items in the {selectedSpawner.label} spawner</label>
                     <div className="space-y-2">
                       {selectedSpawner.items.map((item) => {
                         const action = spawnerActions[item.id] ?? "keep";
@@ -453,7 +478,7 @@ export function AccountSettingsPanel({
                                   className={`spawner-action${action === value ? ` spawner-action-${value}` : ""}`}
                                   aria-pressed={action === value}
                                 >
-                                  {value === "keep" ? "Lassen" : value === "drop" ? "Droppen" : "Verkaufen"}
+                                  {value === "keep" ? "Keep" : value === "drop" ? "Drop" : "Sell"}
                                 </button>
                               ))}
                             </div>
@@ -470,16 +495,16 @@ export function AccountSettingsPanel({
             {active.id === "users" && canManageAccess && (
               <>
                 <p className="mb-2 text-xs" style={{ color: "var(--text-subtle)" }}>
-                  Gib den Benutzernamen ein, um Zugriff auf diesen Account freizugeben. Admins haben immer Zugriff.
+                  Enter a username to give access to this account. Admins always have access.
                 </p>
                 <AccessUsernameInput endpoint={`/minecraft/accounts/${account.id}/assignments/lookup`} disabled={saving} onAdd={(entry) => {
-                  if (users.some((existing) => existing.id === entry.id)) return "Dieser Benutzer hat bereits Zugriff.";
+                  if (users.some((existing) => existing.id === entry.id)) return "This user already has access.";
                   setUsers((prev) => [...prev, entry]);
                   setAssigned((prev) => new Set([...prev, entry.id]));
                 }} />
                 {users.length === 0 && (
                   <p className="text-xs" style={{ color: "var(--text-subtle)" }}>
-                    Noch keine Freigaben.
+                    Not shared with anyone yet.
                   </p>
                 )}
                 <div className="max-h-64 space-y-1.5 overflow-y-auto">
@@ -497,10 +522,10 @@ export function AccountSettingsPanel({
                         <span className="min-w-0 truncate">{u.username}</span>
                         {isSelf && (
                           <span className="text-[10px]" style={{ color: "var(--text-subtle)" }}>
-                            · du
+                            · you
                           </span>
                         )}
-                        {!locked && <button type="button" className="btn btn-ghost text-xs" aria-label={`Zugriff für ${u.username} entfernen`} disabled={saving} onClick={() => removeUser(u.id)}>Entfernen</button>}
+                        {!locked && <button type="button" className="btn btn-ghost text-xs" aria-label={`Remove access for ${u.username}`} disabled={saving} onClick={() => removeUser(u.id)}>Remove</button>}
                       </div>
                     );
                   })}

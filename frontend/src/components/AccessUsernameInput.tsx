@@ -16,16 +16,16 @@ export function AccessUsernameInput({ endpoint, disabled, onAdd }: {
     try {
       const found = await api.post<AccessUser>(endpoint, { username: username.trim() });
       const message = onAdd(found);
-      setFeedback(message ?? `${found.username} hinzugefügt. Bitte speichern, um den Zugriff freizugeben.`);
+      setFeedback(message ?? `${found.username} added. Save to grant access.`);
       if (!message) setUsername("");
-    } catch (err) { setFeedback(err instanceof ApiError ? err.message : "Benutzername konnte nicht geprüft werden."); }
+    } catch (err) { setFeedback(err instanceof ApiError ? err.message : "The username could not be checked."); }
     finally { setChecking(false); }
   }
   return <div className="my-4">
     <form onSubmit={(event) => void add(event)} className="flex gap-2">
-      <input className="input min-w-0" aria-label="Benutzername hinzufügen" placeholder="Benutzername eingeben" autoComplete="off" maxLength={64}
+      <input className="input min-w-0" aria-label="Add username" placeholder="Enter username" autoComplete="off" maxLength={64}
         value={username} disabled={disabled || checking} onChange={(event) => { setUsername(event.target.value); setFeedback(null); }} />
-      <button type="submit" className="btn btn-secondary shrink-0" disabled={disabled || checking || !username.trim()}>{checking ? "Prüft…" : "Hinzufügen"}</button>
+      <button type="submit" className="btn btn-secondary shrink-0" disabled={disabled || checking || !username.trim()}>{checking ? "Checking…" : "Add"}</button>
     </form>
     {feedback && <p role="status" className="mt-2 text-xs" style={{ color: "var(--text-muted)" }}>{feedback}</p>}
   </div>;

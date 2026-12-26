@@ -176,23 +176,23 @@ export class BedrockInventory {
       return;
     }
     if (now >= scan.deadline) {
-      let detail = "kein Menü geöffnet";
+      let detail = "no menu open";
       if (menu) {
         const items = menu.items?.slice(0, 9) ?? [];
         const readable = items.filter(item => multiplierItem(item) !== null).length;
         const first = items.findIndex(item => multiplierItem(item) === null);
         const tooltip = first >= 0 ? multiplierTooltip(items[first]) : null;
-        detail = `Menü-ID ${menu.id} (erwartet ${scan.windowId}); Titel ${JSON.stringify(boundedText(menu.title))}; ${menu.items?.length ?? 0} GUI-Slots; Tooltips vollständig ${readable}/9`;
-        if (tooltip) detail += `; Slot ${first + 1}: Name ${JSON.stringify(boundedText(tooltip.name))}, Lore ${JSON.stringify(tooltip.lore.slice(0, 6).map(boundedText))}`;
+        detail = `menu ID ${menu.id} (expected ${scan.windowId}); title ${JSON.stringify(boundedText(menu.title))}; ${menu.items?.length ?? 0} GUI slots; complete tooltips ${readable}/9`;
+        if (tooltip) detail += `; slot ${first + 1}: name ${JSON.stringify(boundedText(tooltip.name))}, lore ${JSON.stringify(tooltip.lore.slice(0, 6).map(boundedText))}`;
       }
       this.multiplierScan = null;
       if (associated && (multiplierTitle(menu.title) || entries.some(entry => entry !== null))) this.close();
-      emit({ type: "warning", message: `Desmo: SELL MULTI nicht vollständig lesbar (10s Timeout); ${detail}; keine unvollständigen Ergebnisse ausgegeben` });
+      emit({ type: "warning", message: `Desmo: SELL MULTI could not be read completely (10s timeout); ${detail}; incomplete results are not shown` });
     }
   }
 
   private cancelMultiplierScan(): void {
-    if (this.multiplierScan) emit({ type: "warning", message: "Desmo: Auslesen durch neuen Command oder Weltwechsel abgebrochen" });
+    if (this.multiplierScan) emit({ type: "warning", message: "Desmo: reading was cancelled by a new command or a world change" });
     this.multiplierScan = null;
   }
 
@@ -282,7 +282,7 @@ export class BedrockInventory {
   private menuIdentity(): string { return this.container ? `${this.container.id}:${this.menuGeneration}` : "player"; }
 
   snapshot(itemName: (networkId: number) => string): GameInventory {
-    if (this.needsFullPlayerContent) throw new Error("Inventar wird noch synchronisiert");
+    if (this.needsFullPlayerContent) throw new Error("inventory is still synchronizing");
     const menu = this.container, size = menu?.items?.length ?? 0;
     const slots: GameInventory["slots"] = [];
     const append = (items: BedrockItem[], start: number) => items.forEach((item, slot) => {
@@ -309,7 +309,7 @@ export class BedrockInventory {
   }
 
   closeMenu(id: string): void {
-    if (id !== this.menuIdentity() || !this.container) throw new Error("Menü wurde inzwischen ersetzt");
+    if (id !== this.menuIdentity() || !this.container) throw new Error("the menu was replaced in the meantime");
     this.foregroundRequest = null; this.close();
   }
 
@@ -320,28 +320,28 @@ export class BedrockInventory {
    * throws the whole stack out. */
   clickMenu(id: string, slot: number, action: "transfer" | "drop" | "left"): void {
     const menu = this.container;
-    if (!menu?.items || id !== this.menuIdentity() || !Number.isInteger(slot) || slot < 0) throw new Error("Menü oder Inventarplatz nicht mehr verfügbar");
+    if (!menu?.items || id !== this.menuIdentity() || !Number.isInteger(slot) || slot < 0) throw new Error("menu or inventory slot is no longer available");
     const fromPlayer = slot >= menu.items.length;
     const index = fromPlayer ? slot - menu.items.length : slot;
     const item = fromPlayer ? this.player?.[index] : menu.items[index];
-    if (!present(item) || (fromPlayer && index >= 36)) throw new Error("Menü oder Inventarplatz nicht mehr verfügbar");
+    if (!present(item) || (fromPlayer && index >= 36)) throw new Error("menu or inventory slot is no longer available");
     if (action === "transfer") {
-      if (!fromPlayer) throw new Error("Nur Items aus dem Spielerinventar können verschoben werden");
+      if (!fromPlayer) throw new Error("only items from the player inventory can be moved");
       this.transferToMenu(menu.items, index, item);
       return;
     }
-    if (this.foregroundRequest && Date.now() - this.foregroundRequest.sentAt < 2_000) throw new Error("Vorherige Inventaraktion noch nicht bestätigt");
-    if (fromPlayer && action !== "drop") throw new Error("Nur Droppen aus dem Spielerinventar wird unterstützt");
+    if (this.foregroundRequest && Date.now() - this.foregroundRequest.sentAt < 2_000) throw new Error("previous inventory action is not confirmed yet");
+    if (fromPlayer && action !== "drop") throw new Error("only dropping from the player inventory is supported");
     const count = Math.min(255, item.count!);
     if (this.sender.authoritativeInventory) {
-      if (!Number.isInteger(item.stack_id) || item.stack_id! <= 0) throw new Error("Stack-ID fehlt; warte auf Inventarsynchronisation");
+      if (!Number.isInteger(item.stack_id) || item.stack_id! <= 0) throw new Error("stack ID is missing; waiting for the inventory");
       const request = this.nextRequestId--;
       const source = { slot_type: { container_id: fromPlayer ? "hotbar_and_inventory" : "container" }, slot: index, stack_id: item.stack_id };
       const operation = action === "drop" ? { type_id: "drop", count, source, randomly: false }
         : { type_id: "take", count, source, destination: { slot_type: { container_id: "cursor" }, slot: 0, stack_id: 0 } };
       this.foregroundRequest = { id: request, menu: id, slot, item: { ...item }, sentAt: Date.now() };
       if (!this.sender.packet("item_stack_request", { requests: [{ request_id: request, actions: [operation], custom_names: [], cause: "chat_public" }] })) {
-        this.foregroundRequest = null; throw new Error("Inventaraktion konnte nicht gesendet werden");
+        this.foregroundRequest = null; throw new Error("inventory action could not be sent");
       }
     } else {
       const origin = fromPlayer ? { source_type: "container", inventory_id: "inventory", slot: index }
@@ -351,7 +351,7 @@ export class BedrockInventory {
         action === "drop" ? { source_type: "world_interaction", flags: 0, slot: 0, old_item: empty(), new_item: { ...item, count } }
           : { source_type: "container", window_id: 124, inventory_id: 124, slot: 0, old_item: empty(), new_item: { ...item, count } },
       ];
-      if (!this.sender.packet("inventory_transaction", { transaction: { legacy: { legacy_request_id: 0 }, transaction_type: "normal", actions } })) throw new Error("Inventaraktion konnte nicht gesendet werden");
+      if (!this.sender.packet("inventory_transaction", { transaction: { legacy: { legacy_request_id: 0 }, transaction_type: "normal", actions } })) throw new Error("inventory action could not be sent");
     }
   }
 
@@ -362,15 +362,15 @@ export class BedrockInventory {
     const now = Date.now();
     for (const pending of this.pending.values()) if (now - pending.sentAt >= 2_000) this.pending.delete(pending.id);
     const inFlight = [...this.pending.values()];
-    if (inFlight.some(pending => pending.source === source)) throw new Error("Item-Transfer läuft noch");
+    if (inFlight.some(pending => pending.source === source)) throw new Error("item transfer is still running");
     const reserved = new Set(inFlight.map(pending => pending.destination));
     const destination = items.findIndex((slot, index) => !present(slot) && !reserved.has(index));
-    if (destination < 0) throw new Error("Verkaufsmenü ist voll");
+    if (destination < 0) throw new Error("the sell menu is full");
     const requestId = this.nextRequestId--;
     const count = Math.min(255, item.count!);
     let sent: boolean;
     if (this.sender.authoritativeInventory) {
-      if (!Number.isInteger(item.stack_id) || item.stack_id! <= 0) throw new Error("Stack-ID fehlt; warte auf Inventarsynchronisation");
+      if (!Number.isInteger(item.stack_id) || item.stack_id! <= 0) throw new Error("stack ID is missing; waiting for the inventory");
       const slot = (container_id: string, index: number, stack_id: number) => ({ slot_type: { container_id }, slot: index, stack_id });
       sent = this.sender.packet("item_stack_request", { requests: [{ request_id: requestId,
         actions: [{ type_id: "place", count, source: slot("hotbar_and_inventory", source, item.stack_id!), destination: slot("container", destination, 0) }],
@@ -384,7 +384,7 @@ export class BedrockInventory {
         ],
       } });
     }
-    if (!sent) throw new Error("Item-Transfer konnte nicht gesendet werden");
+    if (!sent) throw new Error("item transfer could not be sent");
     this.pending.set(requestId, { id: requestId, source, destination, item: { ...item }, sentAt: now });
   }
 
@@ -403,7 +403,7 @@ export class BedrockInventory {
     if (!this.refused++) this.refusedSince = now;
     if (now - this.lastFailureAt >= 600_000) {
       this.lastFailureAt = now;
-      emit({ type: "behavior_log", message: `Bedrock AutoSell: Server hat einen Item-Transfer abgelehnt (Item ${pending.item.network_id}, Anzahl ${pending.item.count}, Stack-ID ${pending.item.stack_id}, Slot ${pending.source} → ${pending.destination}); versuche es weiter` });
+      emit({ type: "behavior_log", message: `Bedrock AutoSell: the server refused an item transfer (item ${pending.item.network_id}, count ${pending.item.count}, stack ID ${pending.item.stack_id}, slot ${pending.source} → ${pending.destination}); still trying` });
     }
     if (this.refused < 10 || now - this.refusedSince < REFUSED_REOPEN_MS) return;
     this.refused = 0;

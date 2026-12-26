@@ -15,6 +15,9 @@ export function LoginPage() {
   const edited = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  /** The password was right and the account asks for its second factor. */
+  const [needsCode, setNeedsCode] = useState(false);
+  const [code, setCode] = useState("");
 
   useEffect(() => {
     if (!remember || !savedUsername) return;
@@ -37,12 +40,17 @@ export function LoginPage() {
     setSubmitting(true);
     void loadDashboardPage().catch(() => {});
     try {
-      await login(enteredUsername, enteredPassword);
+      await login(enteredUsername, enteredPassword, needsCode ? String(values.get("code") ?? "").trim() : undefined);
       rememberUsername(remember ? enteredUsername : null);
       if (remember) void storeBrowserPassword(enteredUsername, enteredPassword);
       navigate("/dashboard", { replace: true });
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Login failed. Please try again.");
+      if (err instanceof ApiError && (err.details as { twoFactorRequired?: boolean } | undefined)?.twoFactorRequired) {
+        // The first answer only asks for the code; a second one means it was wrong.
+        if (needsCode) setError(err.message);
+        setNeedsCode(true);
+        setCode("");
+      } else setError(err instanceof ApiError ? err.message : "Login failed. Please try again.");
     } finally {
       setSubmitting(false);
     }
@@ -67,19 +75,24 @@ export function LoginPage() {
 
         <div className="card p-7">
           <h2 className="text-lg font-semibold" style={{ color: "var(--text)" }}>
-            Welcome back
+            {needsCode ? "Two-factor code" : "Welcome back"}
           </h2>
           <p className="mt-1 text-sm" style={{ color: "var(--text-muted)" }}>
-            Sign in to manage your bots.
+            {needsCode ? "Enter the 6-digit code from your authenticator app, or one of your recovery codes." : "Sign in to manage your bots."}
           </p>
 
           <form onSubmit={handleSubmit} autoComplete={remember ? "on" : "off"} className="mt-6 space-y-4">
-            <div>
+            {needsCode && <div>
+              <label htmlFor="login-code" className="label">Code</label>
+              <input id="login-code" name="code" autoComplete="one-time-code" autoCapitalize="characters" autoCorrect="off" spellCheck={false}
+                autoFocus value={code} onChange={(e) => setCode(e.target.value)} className="input tabular-nums tracking-widest" required maxLength={32} />
+            </div>}
+            <div hidden={needsCode}>
               <label htmlFor="login-username" className="label">Username</label>
               <input id="login-username" name="username" autoComplete={remember ? "username" : "off"} autoCapitalize="none" spellCheck={false}
                 autoFocus value={username} onChange={(e) => { edited.current = true; setUsername(e.target.value); }} className="input" required maxLength={64} />
             </div>
-            <div>
+            <div hidden={needsCode}>
               <label htmlFor="login-password" className="label">Password</label>
               <input
                 id="login-password" name="password" autoComplete={remember ? "current-password" : "off"}
@@ -91,20 +104,22 @@ export function LoginPage() {
               />
             </div>
 
-            <label className="flex cursor-pointer items-center gap-2 text-xs" style={{ color: "var(--text-muted)" }}>
+            {!needsCode && <label className="flex cursor-pointer items-center gap-2 text-xs" style={{ color: "var(--text-muted)" }}>
               <input type="checkbox" checked={remember} className="accent-[var(--accent)]" disabled={submitting} onChange={(e) => {
                 setRemember(e.target.checked);
                 if (!e.target.checked) { rememberUsername(null); edited.current = true; }
               }} />
-              Anmeldedaten speichern
-            </label>
-            {remember && <p className="text-[11px]" style={{ color: "var(--text-subtle)" }}>Passwort über deinen Browser-Passwortmanager speichern.</p>}
+              Remember login
+            </label>}
+            {remember && !needsCode && <p className="text-[11px]" style={{ color: "var(--text-subtle)" }}>Your browser's password manager saves the password.</p>}
 
             {error && <p className="alert-error">{error}</p>}
 
             <button type="submit" disabled={submitting} className="btn btn-primary w-full">
-              {submitting ? "Signing in..." : "Sign in"}
+              {submitting ? "Signing in…" : "Sign in"}
             </button>
+            {needsCode && <button type="button" className="btn btn-ghost w-full" disabled={submitting}
+              onClick={() => { setNeedsCode(false); setCode(""); setError(null); }}>Back</button>}
           </form>
         </div>
 

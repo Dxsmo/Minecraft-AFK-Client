@@ -182,8 +182,8 @@ it.each(["1.21.50", "1.21.130", "1.26.40", "1.26.51"])("invalidates stale invent
   expect(client.close).not.toHaveBeenCalled();
   expect(errors).toEqual([]);
   expect(warnings[0]).toContain("inventory_slot");
-  expect(warnings[0]).toContain("AutoSell wartet auf vollständige Inventardaten");
-  expect(() => inventory.snapshot(() => "stone")).toThrow("synchronisiert");
+  expect(warnings[0]).toContain("AutoSell waits for complete inventory data");
+  expect(() => inventory.snapshot(() => "stone")).toThrow("synchronizing");
   expect(sent.at(-1)!.name).toBe("container_close");
   inventory.reset(); // a world reset must not turn the lost baseline into empty stacks
   inventory.onResponse({ responses: [{ request_id: requestId, status: "ok" }] });
@@ -193,7 +193,7 @@ it.each(["1.21.50", "1.21.130", "1.26.40", "1.26.51"])("invalidates stale invent
   client.readPacket(serializer.createPacketBuffer({ name: "inventory_content", params: {
     window_id: "inventory", input: [stack(101)], container: containerName, storage_item: emptyItem(),
   } }));
-  expect(() => inventory.snapshot(() => "stone")).toThrow("synchronisiert");
+  expect(() => inventory.snapshot(() => "stone")).toThrow("synchronizing");
   inventory.request(Date.now()); inventory.onOpen({ window_id: "first", window_type: "container" });
   inventory.onContent({ window_id: "first", input: Array.from({ length: 27 }, emptyItem) });
   expect(sent.filter(packet => packet.name === "item_stack_request")).toHaveLength(1);
@@ -269,11 +269,11 @@ it("rate-limits NBT warnings and still reports an inventory pause after a cosmet
   expect(warnings).toHaveLength(1);
   client.readPacket(invalidInventorySlot(serializer));
   expect(warnings).toHaveLength(2);
-  expect(warnings[1]).toContain("AutoSell wartet auf vollständige Inventardaten");
+  expect(warnings[1]).toContain("AutoSell waits for complete inventory data");
   vi.advanceTimersByTime(600_000);
   client.readPacket(invalidBlockNbt);
   expect(warnings).toHaveLength(3);
-  expect(warnings[2]).toContain("verworfen insgesamt 102");
+  expect(warnings[2]).toContain("102 dropped in total");
   expect(client.close).not.toHaveBeenCalled();
 });
 

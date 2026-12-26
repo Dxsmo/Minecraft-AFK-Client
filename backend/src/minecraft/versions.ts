@@ -17,7 +17,7 @@ for (const version of mineflayer.testedVersions) aliases.set(version, version);
 export function selectJavaVersion(requested = ""): string | false {
   if (!requested.trim()) return false;
   const version = aliases.get(requested.trim());
-  if (!version) throw new Error(`Mineflayer unterstützt Java ${requested} nicht. Bitte eine Version aus der aktuellen Auswahl verwenden.`);
+  if (!version) throw new Error(`Mineflayer does not support Java ${requested}. Please pick a version from the current list.`);
   return version;
 }
 

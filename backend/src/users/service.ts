@@ -13,6 +13,7 @@ const publicUserSelect = {
   status: true,
   createdAt: true,
   lastLoginAt: true,
+  totpEnabledAt: true,
 } as const;
 
 export async function listUsers() {

@@ -223,6 +223,25 @@ of `/srv`, since there's no Docker volume here). Enable it with
 
 ## 9. Backups
 
+The backend makes a complete backup every night at 04:30 (database, Microsoft
+sign-ins, `.env`) without stopping any account and keeps the latest 7. The page
+"Raspberry Pi" lists them, starts one by hand and offers them for download to
+admins with two-factor authentication. Put them on another drive than the data:
+
+```dotenv
+BACKUP_DIR=/mnt/nvme/afk-backups
+```
+
+Restore one of them (the previous database is kept as `afk.db.before-restore`):
+
+```bash
+bash scripts/restore-backup.sh backups/afk-backup-YYYYMMDD-HHMMSS.tar.gz
+```
+
+An admin who lost both phone and recovery codes gets back in with
+`bash scripts/reset-2fa.sh <username>`.
+
+
 Use a complete backup before updates:
 
 ```bash

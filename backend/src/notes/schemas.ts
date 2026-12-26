@@ -69,7 +69,7 @@ export function isNoteDocument(value: unknown): value is NoteDocument {
   return true;
 }
 
-const documentSchema = z.custom<NoteDocument>(isNoteDocument, "Ungültiger Notizinhalt oder unsicherer Link").transform((document) => {
+const documentSchema = z.custom<NoteDocument>(isNoteDocument, "Invalid note content or unsafe link").transform((document) => {
   const pending = [document];
   while (pending.length) {
     const node = pending.pop()!;
@@ -82,5 +82,5 @@ const documentSchema = z.custom<NoteDocument>(isNoteDocument, "Ungültiger Notiz
 });
 export const createNoteSchema = z.object({ title: z.string().trim().min(1).optional(), content: documentSchema.optional() }).strict();
 export const updateNoteSchema = z.object({ revision: z.number().int().nonnegative(), title: z.string().trim().min(1).optional(), content: documentSchema.optional() })
-  .strict().refine((value) => value.title !== undefined || value.content !== undefined, "Keine Änderungen angegeben");
+  .strict().refine((value) => value.title !== undefined || value.content !== undefined, "No changes given");
 export const noteAccessSchema = z.object({ users: z.array(z.object({ userId: z.string().min(1).max(160), canWrite: z.boolean() }).strict()).max(10000) }).strict();

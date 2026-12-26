@@ -43,8 +43,11 @@ describe("Auto Pay time and amount", () => {
 
 const item = (slot: number, itemId: string): GameSlot => ({ slot, itemId, count: 64, displayName: itemId, tooltipLines: [] });
 
-/** A server whose /sell menu, /bal answer and command order can be followed. */
-function setup(balance: string | null = "[HugoSMP] Dein Kontostand: $5.151.585,76") {
+const balanceLine = (amount: string) => `[HugoSMP] Dein Kontostand: $${amount}`;
+
+/** A server whose /sell menu, /bal answers (the last one repeats) and command order can be followed. */
+function setup(...answers: Array<string | null>) {
+  if (!answers.length) answers = [balanceLine("5.151.585,76"), balanceLine("0,76")];
   let now = 1_000_000, menu: Map<number, GameSlot> | null = null, windows = 0;
   const player = new Map<number, GameSlot>(), order: Array<[string, number]> = [], messages: string[] = [];
   const game: GameGateway = {
@@ -52,7 +55,8 @@ function setup(balance: string | null = "[HugoSMP] Dein Kontostand: $5.151.585,7
     chat: async text => {
       order.push([text, now]);
       if (text === "/sell") { windows++; menu = new Map([[KEEP_SELL_BUTTON_SLOT, item(KEEP_SELL_BUTTON_SLOT, "minecraft:dispenser")]]); }
-      if (text === "/bal" && balance !== null) engine.onChat(null, balance);
+      const answer = text === "/bal" ? answers.length > 1 ? answers.shift() : answers[0] : null;
+      if (answer) engine.onChat(null, answer);
     },
     inventory: async (): Promise<GameInventory> => {
       const size = menu ? 36 : 0;
@@ -85,17 +89,17 @@ describe("Auto Pay run", () => {
     expect(s.engine.hasForegroundWork).toBe(true);
     await s.run(10_000);
     const pay = "/pay Desmo 5151585 confirm";
-    expect(s.names()).toEqual(["sell-button", "close", "/bal", pay, pay, "/homes", "/home farm", "/sell"]);
-    const at = Object.fromEntries(s.order);
+    expect(s.names()).toEqual(["sell-button", "close", "/bal", pay, pay, "/bal", "/homes", "/home farm", "/sell"]);
+    const at = Object.fromEntries([...s.order].reverse());
     expect(at["/bal"]).toBeGreaterThanOrEqual(midnight); expect(at["/bal"]).toBeLessThanOrEqual(midnight + 50);
     expect(s.engine.paying).toBe(false);
-    expect(s.messages).toContain("Auto Pay: /pay an Desmo über 5151585 zweimal gesendet");
+    expect(s.messages).toContain("Auto Pay: paid to Desmo; $0 left on this account");
   });
 
   it.each([
-    [null, "keine Antwort auf /bal"],
-    ["[HugoSMP] Dein Kontostand: $5,15M", "unbekanntes Format"],
-    ["[HugoSMP] Dein Kontostand: $0,40", "nichts zu überweisen"],
+    [null, "no answer to /bal; nothing is paid"],
+    ["[HugoSMP] Dein Kontostand: $5,15M", "unknown format; nothing is paid"],
+    ["[HugoSMP] Dein Kontostand: $0,40", "nothing to pay"],
   ])("pays nothing for the answer %s and resumes", async (answer, message) => {
     const s = setup(answer);
     await s.engine.spawned(); await s.run(3000);
@@ -104,6 +108,34 @@ describe("Auto Pay run", () => {
     expect(s.names().filter(text => text === "/bal")).toHaveLength(1);
     expect(s.messages.some(text => text.includes(message))).toBe(true);
     expect(s.names().at(-1)).toBe("/sell");
+  });
+
+  it("tries again while more than 10,000 is left and stops as soon as it is gone", async () => {
+    const s = setup(balanceLine("5.151.585,76"), balanceLine("5.151.590,00"), balanceLine("10.000,99"));
+    await s.engine.spawned(); await s.run(3000); s.order.length = 0;
+    s.engine.startPayment("Desmo", 0); await s.run(15_000);
+    expect(s.names()).toEqual(["close", "/bal", "/pay Desmo 5151585 confirm", "/pay Desmo 5151585 confirm", "/bal",
+      "/pay Desmo 5151590 confirm", "/pay Desmo 5151590 confirm", "/bal", "/sell"]);
+    expect(s.messages).toContain("Auto Pay: $5151590 is still on this account; trying again (2/3)");
+    expect(s.messages).toContain("Auto Pay: paid to Desmo; $10000 left on this account");
+  });
+
+  it("gives up after three rounds and goes on with everything else", async () => {
+    const s = setup(balanceLine("10.001"));
+    await s.engine.spawned(); await s.run(3000);
+    s.engine.startPayment("Desmo", 0); await s.run(30_000);
+    expect(s.names().filter(text => text.startsWith("/pay"))).toHaveLength(6);
+    expect(s.names().filter(text => text === "/bal")).toHaveLength(4);
+    expect(s.messages).toContain("Auto Pay: gave up after 3 attempts; $10001 is still on this account");
+    expect(s.engine.paying).toBe(false); expect(s.names().at(-1)).toBe("/sell");
+  });
+
+  it("says so when the result cannot be checked", async () => {
+    const s = setup(balanceLine("20.000"), null);
+    await s.engine.spawned(); await s.run(3000);
+    s.engine.startPayment("Desmo", 0); await s.run(25_000);
+    expect(s.names().filter(text => text.startsWith("/pay"))).toHaveLength(2);
+    expect(s.messages).toContain("Auto Pay: no answer to /bal, so the result could not be checked");
   });
 
   it("ignores a balance written by another player and survives a teleport", async () => {
@@ -123,7 +155,7 @@ describe("Auto Pay run", () => {
     await s.engine.configure({ spawner_enabled: true, spawner_type: "skeleton", spawner_mode: "interval", spawner_interval_minutes: 600 });
     await s.engine.spawned(); await s.run(5500);
     expect(opened).toHaveBeenCalledTimes(1);
-    s.engine.startPayment("Desmo", 0); await s.run(3900);
+    s.engine.startPayment("Desmo", 0); await s.run(6500);
     expect(s.names().filter(text => text.startsWith("/pay"))).toHaveLength(2);
     expect(opened).toHaveBeenCalledTimes(2);
   });

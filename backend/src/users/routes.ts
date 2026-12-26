@@ -3,6 +3,7 @@ import { createUserSchema, updateUserSchema } from "./schemas.js";
 import * as usersService from "./service.js";
 import { parseOrReject } from "../utils/validate.js";
 import { recordAuditLog } from "../logging/auditLog.js";
+import { disableTwoFactor } from "../auth/twoFactor.js";
 import { clientManager } from "../minecraft/ClientManager.js";
 import { getMinecraftAvatar } from "./minecraftAvatar.js";
 
@@ -89,14 +90,25 @@ export default async function usersRoutes(app: FastifyInstance) {
     }
 
     const user = await usersService.updateUser(id, body);
+    // Bots of a disabled user go offline and stay offline, also after a restart.
+    const stoppedAccounts = body.status === "DISABLED" ? await clientManager.stopAccountsOf(id) : undefined;
     await recordAuditLog({
       userId: req.session!.user.id,
       action: "USER_UPDATE",
       targetType: "User",
       targetId: id,
-      details: { role: body.role, status: body.status, passwordChanged: !!body.password, minecraftUsername: body.minecraftUsername },
+      details: { role: body.role, status: body.status, passwordChanged: !!body.password, minecraftUsername: body.minecraftUsername, stoppedAccounts },
     });
     reply.send(user);
+  });
+
+  // For a user who lost both the phone and the recovery codes.
+  app.delete("/api/users/:id/2fa", { preHandler: app.requireCsrf }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!(await usersService.getUserById(id))) return reply.code(404).send({ error: "User not found" });
+    await disableTwoFactor(id);
+    await recordAuditLog({ userId: req.session!.user.id, action: "USER_2FA_RESET", targetType: "User", targetId: id });
+    return reply.send(await usersService.getUserById(id));
   });
 
   app.delete("/api/users/:id", { preHandler: app.requireCsrf }, async (req, reply) => {

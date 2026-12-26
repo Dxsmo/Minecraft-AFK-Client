@@ -21,11 +21,11 @@ export function UsersPage() {
     try {
       const result = await api.post<{ restartedCount: number; failedCount: number; cooldownSeconds: number }>("/admin/restart-all");
       setRestartMessage(result.restartedCount
-        ? `${result.restartedCount} Online-Accounts werden mit ${result.cooldownSeconds} Sekunden Offline-Pause neu gestartet.`
-        : "Derzeit sind keine Accounts online.");
-      if (result.failedCount) setError(`${result.failedCount} Accounts konnten nicht neu gestartet werden.`);
+        ? `Restarting ${result.restartedCount} online accounts with a ${result.cooldownSeconds} second break.`
+        : "No accounts are online right now.");
+      if (result.failedCount) setError(`${result.failedCount} accounts could not be restarted.`);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Accounts konnten nicht neu gestartet werden.");
+      setError(err instanceof ApiError ? err.message : "The accounts could not be restarted.");
     } finally {
       setRestarting(false);
     }
@@ -59,11 +59,22 @@ export function UsersPage() {
   }
 
   async function toggleStatus(user: ManagedUser) {
+    if (user.status === "ACTIVE" && !confirm(`Disable "${user.username}"? They are signed out and all their Minecraft accounts are stopped.`)) return;
     try {
       await api.patch(`/users/${user.id}`, { status: user.status === "ACTIVE" ? "DISABLED" : "ACTIVE" });
       await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to update user");
+    }
+  }
+
+  async function resetTwoFactor(user: ManagedUser) {
+    if (!confirm(`Turn off two-factor authentication for "${user.username}"? Only do this if they lost their phone and recovery codes.`)) return;
+    try {
+      await api.delete(`/users/${user.id}/2fa`);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to reset two-factor authentication");
     }
   }
 
@@ -84,15 +95,15 @@ export function UsersPage() {
           Admin Panel
         </h1>
         <p className="mt-0.5 text-sm" style={{ color: "var(--text-muted)" }}>
-          Accounts und Benutzer verwalten
+          Manage accounts and users
         </p>
       </div>
 
       {error && <p className="alert-error">{error}</p>}
       {currentUser?.role === "ADMIN" && <section className="card admin-restart flex flex-wrap items-center justify-between gap-3 p-4">
         <div className="min-w-0">
-          <h2 className="font-semibold">Online-Accounts neu starten</h2>
-          <p className="mt-1 text-sm" style={{ color: "var(--text-muted)" }}>Alle aktuell online befindlichen Minecraft-Accounts starten nach 5 Sekunden Offline-Pause erneut.</p>
+          <h2 className="font-semibold">Restart online accounts</h2>
+          <p className="mt-1 text-sm" style={{ color: "var(--text-muted)" }}>Restarts every Minecraft account that is online right now after a 5 second break.</p>
         </div>
         <button type="button" onClick={() => void restartAll()} disabled={restarting} className="btn btn-primary">
           {restarting ? "Restarting…" : "Restart all"}
@@ -124,11 +135,11 @@ export function UsersPage() {
           />
         </div>
         <div>
-          <label className="label" htmlFor="new-user-minecraft">Minecraft-Name (optional)</label>
+          <label className="label" htmlFor="new-user-minecraft">Minecraft name (optional)</label>
           <input id="new-user-minecraft" value={form.minecraftUsername}
             onChange={(e) => setForm({ ...form, minecraftUsername: e.target.value })}
             className="input w-44" autoComplete="off" maxLength={16} pattern="[a-zA-Z0-9_]{3,16}"
-            placeholder="z. B. Desmodus" />
+            placeholder="e.g. Desmodus" />
         </div>
         <div>
           <label className="label">Role</label>
@@ -151,9 +162,10 @@ export function UsersPage() {
           <thead>
             <tr style={{ borderBottom: "1px solid var(--border)" }}>
               <Th>Username</Th>
-              <Th>Minecraft-Name</Th>
+              <Th>Minecraft name</Th>
               <Th>Role</Th>
               <Th>Status</Th>
+              <Th>2FA</Th>
               <Th>Last login</Th>
               <Th>Actions</Th>
             </tr>
@@ -164,25 +176,27 @@ export function UsersPage() {
               <Fragment key={u.id}>
               {u.status === "DISABLED" && users?.[index - 1]?.status !== "DISABLED" && (
                 <tr className="table-divider" style={{ borderTop: "1px solid var(--border)" }}>
-                  <td colSpan={6} className="px-4 pb-1 pt-4 text-xs font-medium" style={{ color: "var(--text-subtle)" }}>Deaktivierte Konten</td>
+                  <td colSpan={7} className="px-4 pb-1 pt-4 text-xs font-medium" style={{ color: "var(--text-subtle)" }}>Disabled users</td>
                 </tr>
               )}
               <tr style={{ borderTop: "1px solid var(--border)", opacity: u.status === "DISABLED" ? 0.6 : 1 }}>
-                <Td label="Benutzer"><span style={{ color: "var(--text)" }} className="font-medium">{u.username}</span></Td>
+                <Td label="User"><span style={{ color: "var(--text)" }} className="font-medium">{u.username}</span></Td>
                 <Td secondary>
                   <MinecraftUsernameField user={u} onSaved={(updated) =>
                     setUsers((previous) => previous?.map((entry) => entry.id === updated.id ? updated : entry) ?? null)} />
                 </Td>
-                <Td label="Rolle">{u.role}</Td>
+                <Td label="Role">{u.role}</Td>
                 <Td label="Status">
                   <span style={{ color: u.status === "ACTIVE" ? "#38bdf8" : "var(--text-subtle)" }}>{u.status}</span>
                 </Td>
-                <Td secondary>{u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : "Never"}</Td>
-                <Td label="Aktionen">
+                <Td label="2FA">{u.totpEnabledAt ? "On" : "Off"}</Td>
+                <Td secondary>{u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString("en-GB") : "Never"}</Td>
+                <Td label="Actions">
                   <div className="flex gap-1.5">
                     <button onClick={() => void toggleStatus(u)} className="btn btn-secondary btn-sm">
                       {u.status === "ACTIVE" ? "Disable" : "Enable"}
                     </button>
+                    {u.totpEnabledAt && <button onClick={() => void resetTwoFactor(u)} className="btn btn-secondary btn-sm">Reset 2FA</button>}
                     <button onClick={() => void remove(u)} className="desktop-only btn btn-danger btn-sm">
                       Delete
                     </button>
@@ -225,7 +239,7 @@ function MinecraftUsernameField({ user, onSaved }: { user: ManagedUser; onSaved:
       onSaved(updated);
       setSaved(true);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Minecraft-Name konnte nicht gespeichert werden");
+      setError(err instanceof ApiError ? err.message : "The Minecraft name could not be saved");
     } finally {
       setBusy(false);
     }
@@ -235,14 +249,14 @@ function MinecraftUsernameField({ user, onSaved }: { user: ManagedUser; onSaved:
     <form onSubmit={(event) => void save(event)} className="min-w-64">
       <div className="flex items-center gap-2">
         <input value={value} onChange={(event) => { setValue(event.target.value); setSaved(false); setError(null); }}
-          aria-label={`Minecraft-Name für ${user.username}`} placeholder="Nicht zugewiesen" disabled={busy}
+          aria-label={`Minecraft name of ${user.username}`} placeholder="Not assigned" disabled={busy}
           className="input w-40" autoComplete="off" spellCheck={false} maxLength={16} pattern="[a-zA-Z0-9_]{3,16}" />
         <button type="submit" disabled={busy || !changed} className="btn btn-secondary btn-sm">
-          {busy ? "Speichern…" : "Speichern"}
+          {busy ? "Saving…" : "Save"}
         </button>
       </div>
       {error && <p className="mt-1 text-xs" role="alert" style={{ color: "var(--danger)" }}>{error}</p>}
-      {saved && <p className="mt-1 text-xs" role="status" style={{ color: "var(--text-muted)" }}>Gespeichert</p>}
+      {saved && <p className="mt-1 text-xs" role="status" style={{ color: "var(--text-muted)" }}>Saved</p>}
     </form>
   );
 }

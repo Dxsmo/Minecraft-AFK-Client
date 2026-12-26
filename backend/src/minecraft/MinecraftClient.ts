@@ -167,7 +167,7 @@ export class MinecraftClient extends EventEmitter {
     if (homes.length === this.homes.length && homes.every((home, index) => home === this.homes[index])) return;
     this.homes = homes;
     this.emit("homes", { minecraftAccountId: this.config.id, homes });
-    this.emitConsole("SYSTEM", homes.length ? `Homes übernommen: ${homes.join(", ")}` : "Keine Homes gesetzt");
+    this.emitConsole("SYSTEM", homes.length ? `Homes found: ${homes.join(", ")}` : "No homes set");
     this.emitStatus();
   }
 
@@ -246,7 +246,7 @@ export class MinecraftClient extends EventEmitter {
       return this.emitConsole("WARNING", AFK_BLOCK_MESSAGE); // Locally handled.
     }
     if (!isSlashCommand(command)) {
-      this.emitConsole("ERROR", "Nur Slash-Befehle mit / am Anfang sind erlaubt");
+      this.emitConsole("ERROR", "Only slash commands starting with / are allowed");
       return undefined;
     }
     if (this.status !== "ONLINE" || !this.subprocess) {
@@ -259,7 +259,7 @@ export class MinecraftClient extends EventEmitter {
       if (/^\/(?:sethome|delhome)(?:\s|$)/i.test(command.trim())) this.refreshHomesSoon();
       return event;
     }
-    this.emitConsole("ERROR", "Command konnte nicht an den Bot übermittelt werden");
+    this.emitConsole("ERROR", "The command could not be passed to the bot");
     return undefined;
   }
 
@@ -285,11 +285,18 @@ export class MinecraftClient extends EventEmitter {
 
   /** Daily payment at midnight, `delayMs` from now. An account that is offline skips the day. */
   autoPay(delayMs: number): void {
-    const name = this.config.autoPayName?.trim() ?? "";
-    if (!this.config.autoPayEnabled || !isPayName(name)) return;
-    if (this.status === "ONLINE" && this.sendToBot({ type: "auto_pay", name, delay_ms: delayMs })) return;
+    if (!this.config.autoPayEnabled) return;
     // Accounts nobody started stay silent.
-    if (this.status !== "OFFLINE") this.emitConsole("WARNING", "Auto Pay: Account ist um 00:00 nicht online; heute wird nichts überwiesen");
+    if (this.pay(delayMs) === "OFFLINE" && this.status !== "OFFLINE") this.emitConsole("WARNING", "Auto Pay: account was not online at 00:00; nothing is paid today");
+  }
+
+  /** The same run right now, whether or not the daily payment is switched on. */
+  payNow(): "OK" | "OFFLINE" | "NO_NAME" { return this.pay(0); }
+
+  private pay(delayMs: number): "OK" | "OFFLINE" | "NO_NAME" {
+    const name = this.config.autoPayName?.trim() ?? "";
+    if (!isPayName(name)) return "NO_NAME";
+    return this.status === "ONLINE" && this.sendToBot({ type: "auto_pay", name, delay_ms: delayMs }) ? "OK" : "OFFLINE";
   }
 
   private attemptConnect(reconnecting = false): void {
@@ -518,7 +525,7 @@ export class MinecraftClient extends EventEmitter {
             this.worldRestartAt = Date.now() + seconds * 1000;
             if (seconds <= 10) this.scheduleRestartCrouchChecks(this.worldRestartAt);
             this.sendToBot({ type: "pause_autosell", ...this.sellPauseWindow() });
-            this.emitConsole("SYSTEM", "Weltneustart: AutoSell pausiert ab 10 Sekunden vorher bis 2 Minuten danach");
+            this.emitConsole("SYSTEM", "World restart: AutoSell pauses from 10 seconds before until 2 minutes after it");
           }
         }
         const amount = parseSellEarning(clean);
@@ -531,7 +538,7 @@ export class MinecraftClient extends EventEmitter {
         if (fromServer && isServerFallbackMessage(clean)) {
           // The proxy connection and tick heartbeats can remain healthy on the
           // fallback server. Neither a disconnect nor the hang watchdog fires.
-          this.emitConsole("WARNING", "Spielserver-Verbindung verloren; Wiederverbindung gemäß Auto-Reconnect-Einstellung");
+          this.emitConsole("WARNING", "Lost the connection to the game server; reconnecting according to the auto-reconnect setting");
           this.handleConnectionFailure(clean);
         }
         break;
@@ -548,11 +555,11 @@ export class MinecraftClient extends EventEmitter {
           && entry.multiplier.length <= 32 && /^\d+(?:[.,]\d+)?[x×]$/iu.test(entry.multiplier)
           && typeof entry.progress === "string" && entry.progress.length <= 96
           && /^\d[\d.,]*[KMBT]?\$\/\d[\d.,]*[KMBT]?\$ - \d+(?:[.,]\d+)?%$/iu.test(entry.progress))) {
-          this.emitConsole("WARNING", "Desmo: Multiplikatoren konnten nicht vollständig ausgelesen werden");
+          this.emitConsole("WARNING", "Desmo: the multipliers could not be read completely");
           break;
         }
-        this.emitConsole("SYSTEM", "Desmo: Verkaufsmultiplikatoren (9 Kategorien)\n\n" + entries.map(entry =>
-          `${stripMinecraftFormatting(entry.name).replace(/[\r\n]/g, " ").trim()}\n  Aktueller Multiplikator: ${entry.multiplier}\n  Fortschritt: ${entry.progress}`).join("\n\n"));
+        this.emitConsole("SYSTEM", "Desmo: sell multipliers (9 categories)\n\n" + entries.map(entry =>
+          `${stripMinecraftFormatting(entry.name).replace(/[\r\n]/g, " ").trim()}\n  Current multiplier: ${entry.multiplier}\n  Progress: ${entry.progress}`).join("\n\n"));
         break;
       }
 
@@ -564,14 +571,14 @@ export class MinecraftClient extends EventEmitter {
       case "control_status":
         if (event.available === false) {
           if (this.lastControlFailureAt === null) {
-            this.emitConsole("WARNING", `Bot-Steuerung vorübergehend nicht erreichbar. ${String(event.error ?? "")}`.trim());
+            this.emitConsole("WARNING", `Bot control is temporarily unavailable. ${String(event.error ?? "")}`.trim());
           }
           this.lastControlFailureAt = Date.now();
         } else if (event.available === true && this.lastControlFailureAt !== null) {
           this.lastControlFailureAt = null;
           // Give the recovered stream/status check time to confirm game state.
           this.lastHeartbeatAt = Date.now();
-          this.emitConsole("SYSTEM", "Bot-Steuerung wieder erreichbar; prüfe bestehende Minecraft-Verbindung.");
+          this.emitConsole("SYSTEM", "Bot control is back; checking the existing Minecraft connection.");
         }
         break;
 

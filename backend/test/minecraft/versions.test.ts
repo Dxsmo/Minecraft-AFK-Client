@@ -15,7 +15,7 @@ describe("installed engine version catalogue", () => {
       // compare its advertised protocol number to the selected real registry.
       expect(minecraftData(selected as string).version.version).toBe(minecraftData.versionsByMinecraftVersion.pc[version].version);
     }
-    expect(() => selectJavaVersion("999.99")).toThrow("nicht");
+    expect(() => selectJavaVersion("999.99")).toThrow("does not support");
   });
 
   it("advertises the same Bedrock versions that the connection can select", () => {

@@ -41,10 +41,10 @@ export class ErrorBoundary extends Component<Props, State> {
         style={{ borderColor: "var(--border)", backgroundColor: "var(--surface)" }}
       >
         <h2 className="text-base font-semibold" style={{ color: "#f87171" }}>
-          Diese Seite ist abgestürzt
+          This page has crashed
         </h2>
         <p className="mt-1 text-sm" style={{ color: "var(--text-muted)" }}>
-          Die restliche Anwendung läuft weiter — wechsle die Seite oder lade neu.
+          The rest of the website keeps running. Switch to another page or reload.
         </p>
         <pre
           className="mt-3 overflow-x-auto rounded-lg p-3 text-[11px]"
@@ -61,7 +61,7 @@ export class ErrorBoundary extends Component<Props, State> {
           className="btn btn-primary btn-sm mt-3"
           onClick={() => this.setState({ error: null })}
         >
-          Erneut versuchen
+          Try again
         </button>
       </div>
     );

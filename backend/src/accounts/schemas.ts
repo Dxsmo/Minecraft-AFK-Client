@@ -5,7 +5,7 @@ import { isPayName } from "../minecraft/autoPay.js";
 import { MAX_TPA_NAMES, TPA_NAME } from "../minecraft/quickActions.js";
 
 /** Receiver of the daily Auto Pay ("" = none). */
-const autoPayName = z.string().trim().refine(name => name === "" || isPayName(name), { message: "Ungültiger Minecraft-Name" });
+const autoPayName = z.string().trim().refine(name => name === "" || isPayName(name), { message: "Invalid Minecraft name" });
 
 /** Per-item spawner handling: what to do with each item type the spawner makes. */
 const spawnerActions = z
