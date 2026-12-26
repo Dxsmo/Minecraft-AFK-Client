@@ -3,7 +3,7 @@ import qrcode from "qrcode-generator";
 import { api, ApiError } from "../lib/api";
 import { useAuth } from "../lib/useAuth";
 
-type Status = { enabled: boolean; recoveryCodesLeft: number };
+type Status = { enabled: boolean; recoveryCodesLeft: number; /** No code is asked for here. */ verifiedIps: string[] };
 type Setup = { secret: string; uri: string };
 /** What the form below is asking for right now. */
 type Step = "idle" | "password" | "scan" | "codes" | "disable" | "renew";
@@ -37,16 +37,23 @@ export function TwoFactorSettings() {
       } else if (step === "scan" || step === "renew") {
         const result = await api.post<{ recoveryCodes: string[] }>(step === "scan" ? "/auth/2fa/enable" : "/auth/2fa/recovery-codes", step === "scan" ? { code } : { password, code });
         setRecoveryCodes(result.recoveryCodes); setSetup(null);
-        setStatus({ enabled: true, recoveryCodesLeft: result.recoveryCodes.length });
+        setStatus(await api.get<Status>("/auth/2fa"));
         open("codes");
       } else if (step === "disable") {
         await api.post("/auth/2fa/disable", { password, code });
-        setStatus({ enabled: false, recoveryCodesLeft: 0 });
+        setStatus({ enabled: false, recoveryCodesLeft: 0, verifiedIps: [] });
         open("idle");
       }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "That did not work. Please try again.");
     } finally { setBusy(false); }
+  }
+
+  async function forgetIps() {
+    setBusy(true); setError(null);
+    try { setStatus(await api.delete<Status>("/auth/2fa/verified-ips")); }
+    catch (err) { setError(err instanceof ApiError ? err.message : "The IP addresses could not be removed"); }
+    finally { setBusy(false); }
   }
 
   function saveCodes() {
@@ -65,9 +72,14 @@ export function TwoFactorSettings() {
       </div>
 
       {step === "idle" && status && (status.enabled ? <>
-        <p className="text-sm" style={muted}>Signing in asks for a code from your authenticator app. {status.recoveryCodesLeft} of 10 recovery codes are left.</p>
+        <p className="text-sm" style={muted}>Signing in from a new IP address asks for a code from your authenticator app. Verified addresses need only the password until they are unused for 30 days. {status.recoveryCodesLeft} of 10 recovery codes are left.</p>
+        {status.verifiedIps.length > 0 && <div>
+          <p className="label">Verified IP addresses</p>
+          <ul className="space-y-1 font-mono text-xs" style={muted}>{status.verifiedIps.map(ip => <li key={ip} className="break-all">{ip.endsWith("::") ? `${ip}/64` : ip}</li>)}</ul>
+        </div>}
         <div className="flex flex-wrap gap-2">
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => open("renew")}>New recovery codes</button>
+          {status.verifiedIps.length > 0 && <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void forgetIps()}>Forget all IPs</button>}
           <button type="button" className="btn btn-danger btn-sm" onClick={() => open("disable")}>Turn off</button>
         </div>
       </> : <>

@@ -78,6 +78,7 @@ model User {
   notes                 Note[]                @relation("OwnedNotes")
   noteGrants            NoteGrant[]
   loginEvents           LoginEvent[]
+  trustedNetworks       TrustedNetwork[]
 }
 
 model Note {
@@ -307,6 +308,18 @@ model BannedIp {
 // One row per website login attempt. `username` keeps the name after the user
 // was deleted; it stays empty when the typed name matched no user. `network` is
 // what an IP ban applies to (IPv4 address or IPv6 /64).
+// Where a user already confirmed a login with a 2FA code; no code is asked for there.
+model TrustedNetwork {
+  userId     String
+  network    String
+  createdAt  DateTime @default(now())
+  lastUsedAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, network])
+}
+
 model LoginEvent {
   id         String   @id @default(cuid())
   userId     String?

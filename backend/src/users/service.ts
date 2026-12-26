@@ -1,5 +1,6 @@
 import { prisma } from "../database/prisma.js";
 import { hashPassword } from "../auth/password.js";
+import { forgetTrustedNetworks } from "../auth/trustedNetworks.js";
 import { destroyAllUserSessions } from "../auth/session.js";
 import type { CreateUserInput, UpdateUserInput } from "./schemas.js";
 import { Prisma } from "@prisma/client";
@@ -53,6 +54,8 @@ export async function updateUser(id: string, input: UpdateUserInput) {
   if (input.status === "DISABLED" || input.role || input.password) {
     await destroyAllUserSessions(id);
   }
+  // With a new password the known IP addresses have to confirm themselves again.
+  if (input.password) await forgetTrustedNetworks(id);
   return user;
 }
 

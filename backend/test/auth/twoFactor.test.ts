@@ -59,7 +59,7 @@ describe("two-factor login", () => {
     const { recoveryCodes } = (await someone.send("POST", "/api/auth/2fa/enable", { code: `${nextCode(setup.secret).slice(0, 3)} ${nextCode(setup.secret).slice(3)}` })).json();
     expect(recoveryCodes).toHaveLength(10); expect(recoveryCodes[0]).toMatch(/^[A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4}$/);
     expect(await prisma.session.findUnique({ where: { id: other.sessionId } })).toBeNull();
-    expect((await someone.send("GET", "/api/auth/2fa")).json()).toEqual({ enabled: true, recoveryCodesLeft: 10 });
+    expect((await someone.send("GET", "/api/auth/2fa")).json()).toMatchObject({ enabled: true, recoveryCodesLeft: 10 });
     expect((await someone.send("POST", "/api/auth/2fa/setup", { password: "correct-password" })).statusCode).toBe(409);
     const stored = await prisma.user.findUniqueOrThrow({ where: { id: someone.user.id } });
     expect(stored.recoveryCodes).not.toContain(recoveryCodes[0]);
@@ -86,6 +86,40 @@ describe("two-factor login", () => {
     const row = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
     const results = await Promise.all([useSecondFactor(row, nextCode(secret, 1)), useSecondFactor(row, nextCode(secret, 1))]);
     expect(results.filter(Boolean)).toHaveLength(1);
+  });
+
+  it("asks for the code once per IP address and account", async () => {
+    const { user, secret, recoveryCodes, send } = await enabled("ip-user"), other = await enabled("ip-other");
+    const from = (address: string, username = "ip-user", code?: string, password = "correct-password") => app.inject({ method: "POST", url: "/api/auth/login",
+      headers: { "x-forwarded-for": address }, payload: { username, password, ...(code ? { code } : {}) } });
+    const home = "198.51.100.20";
+    expect((await from(home)).json().details).toEqual({ twoFactorRequired: true });
+    expect((await from(home, "ip-user", nextCode(secret))).statusCode).toBe(200);
+    expect((await from(home)).statusCode).toBe(200);
+    expect((await from(home, "ip-user", undefined, "wrong")).statusCode).toBe(401);
+    // Another address, and another account from the same address, are not verified.
+    expect((await from("198.51.100.21")).statusCode).toBe(401);
+    expect((await from(home, "ip-other")).statusCode).toBe(401);
+    // An IPv6 household counts as one connection; its devices change addresses all the time.
+    expect((await from("2001:db8:7:1::aaaa", "ip-user", recoveryCodes[0])).statusCode).toBe(200);
+    expect((await from("2001:db8:7:1:ffff::1")).statusCode).toBe(200);
+    expect((await from("2001:db8:7:2::1")).statusCode).toBe(401);
+    // The address of the proxy itself would stand for everybody.
+    expect((await from("172.18.0.5", "ip-user", recoveryCodes[1])).statusCode).toBe(200);
+    expect((await from("172.18.0.5")).statusCode).toBe(401);
+    expect((await send("GET", "/api/auth/2fa")).json().verifiedIps).toEqual(expect.arrayContaining([home, "2001:db8:7:1::"]));
+
+    await prisma.trustedNetwork.updateMany({ where: { userId: user.id, network: home }, data: { lastUsedAt: new Date(Date.now() - 31 * 86_400_000) } });
+    expect((await from(home)).statusCode).toBe(401);
+    expect((await from(home, "ip-user", recoveryCodes[2])).statusCode).toBe(200);
+    expect((await send("DELETE", "/api/auth/2fa/verified-ips")).json()).toMatchObject({ enabled: true, verifiedIps: [] });
+    expect((await from(home)).statusCode).toBe(401);
+
+    // A new password from an admin also ends the trust.
+    expect((await from(home, "ip-other", other.recoveryCodes[0])).statusCode).toBe(200);
+    const admin = await person("ip-admin", "ADMIN");
+    await admin.send("PATCH", `/api/users/${other.user.id}`, { password: "another-password" });
+    expect((await from(home, "ip-other", undefined, "another-password")).json().details).toEqual({ twoFactorRequired: true });
   });
 
   it("needs password and code to renew recovery codes or to switch it off", async () => {

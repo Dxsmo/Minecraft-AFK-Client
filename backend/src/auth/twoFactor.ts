@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { User } from "@prisma/client";
 import { prisma } from "../database/prisma.js";
+import { forgetTrustedNetworks, listTrustedNetworks } from "./trustedNetworks.js";
 import { base32, createTotpSecret, matchTotp, totpUri } from "./totp.js";
 
 const RECOVERY_CODES = 10;
@@ -12,9 +13,10 @@ function createRecoveryCodes(): string[] {
 }
 const storedCodes = (user: Pick<User, "recoveryCodes">): string[] => JSON.parse(user.recoveryCodes) as string[];
 
-export async function twoFactorStatus(userId: string): Promise<{ enabled: boolean; recoveryCodesLeft: number }> {
+export async function twoFactorStatus(userId: string): Promise<{ enabled: boolean; recoveryCodesLeft: number; verifiedIps: string[] }> {
   const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { totpEnabledAt: true, recoveryCodes: true } });
-  return { enabled: !!user.totpEnabledAt, recoveryCodesLeft: user.totpEnabledAt ? storedCodes(user).length : 0 };
+  return { enabled: !!user.totpEnabledAt, recoveryCodesLeft: user.totpEnabledAt ? storedCodes(user).length : 0,
+    verifiedIps: user.totpEnabledAt ? await listTrustedNetworks(userId) : [] };
 }
 
 /** Creates a new secret. It protects nothing until a first code confirmed that the app has it. */
@@ -65,4 +67,5 @@ export async function renewRecoveryCodes(userId: string): Promise<string[]> {
 
 export async function disableTwoFactor(userId: string): Promise<void> {
   await prisma.user.update({ where: { id: userId }, data: { totpSecret: null, totpEnabledAt: null, totpLastStep: null, recoveryCodes: "[]" } });
+  await forgetTrustedNetworks(userId);
 }

@@ -4,6 +4,7 @@ import { prisma } from "../database/prisma.js";
 import { verifyPassword, hashPassword } from "./password.js";
 import { createSession, destroySession, destroyAllUserSessions, destroyOtherSessions } from "./session.js";
 import { disableTwoFactor, enableTwoFactor, renewRecoveryCodes, startTwoFactor, twoFactorStatus, useSecondFactor } from "./twoFactor.js";
+import { forgetTrustedNetworks, trustNetwork, useTrustedNetwork } from "./trustedNetworks.js";
 import { config } from "../config/config.js";
 import { parseOrReject } from "../utils/validate.js";
 import { recordAuditLog } from "../logging/auditLog.js";
@@ -58,7 +59,8 @@ export default async function authRoutes(app: FastifyInstance) {
         return;
       }
 
-      if (user.totpEnabledAt) {
+      // An IP address this user confirmed with a code before needs only the password.
+      if (user.totpEnabledAt && !(await useTrustedNetwork(user.id, req.ip))) {
         const details = { twoFactorRequired: true };
         // The password was right; the login page now asks for the code.
         if (!body.code) return reply.code(401).send({ error: "Two-factor code required", details });
@@ -68,6 +70,7 @@ export default async function authRoutes(app: FastifyInstance) {
           await registerFailedLogin(req.ip);
           return reply.code(401).send({ error: "This code is wrong or was already used", details });
         }
+        await trustNetwork(user.id, req.ip);
       }
 
       clearFailedLogins(req.ip);
@@ -127,6 +130,7 @@ export default async function authRoutes(app: FastifyInstance) {
       const passwordHash = await hashPassword(body.newPassword);
       await prisma.user.update({ where: { id: user.id }, data: { passwordHash } });
       await destroyAllUserSessions(user.id);
+      await forgetTrustedNetworks(user.id);
 
       const { sessionId, csrfToken } = await createSession(user.id, {
         userAgent: req.headers["user-agent"],
@@ -163,10 +167,18 @@ export default async function authRoutes(app: FastifyInstance) {
     const { sessionId, user } = req.session!;
     const recoveryCodes = await enableTwoFactor(user.id, body.code.replace(/\s/g, ""));
     if (!recoveryCodes) return reply.code(400).send({ error: "This code is wrong. Check that the time on your device is set automatically." });
+    await trustNetwork(user.id, req.ip);
     // Logins from before were made without the second factor.
     await destroyOtherSessions(user.id, sessionId);
     await recordAuditLog({ userId: user.id, action: "USER_2FA_ENABLE", targetType: "User", targetId: user.id });
     return reply.send({ recoveryCodes });
+  });
+
+  app.delete("/api/auth/2fa/verified-ips", secured, async (req, reply) => {
+    const userId = req.session!.user.id;
+    await forgetTrustedNetworks(userId);
+    await recordAuditLog({ userId, action: "USER_2FA_FORGET_IPS", targetType: "User", targetId: userId });
+    return reply.send(await twoFactorStatus(userId));
   });
 
   /** Password and a valid code; used by the two actions below. */
