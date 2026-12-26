@@ -41,6 +41,9 @@ const cookieOpts = {
 };
 
 export default async function authRoutes(app: FastifyInstance) {
+  /** Requests that check the password or a code get the same limit as the login. */
+  const secured = { preHandler: [app.requireAuth, app.requireCsrf], config: { rateLimit: { max: config.loginRateLimit.max, timeWindow: config.loginRateLimit.window } } };
+
   app.post(
     "/api/auth/login",
     { config: { rateLimit: { max: config.loginRateLimit.max, timeWindow: config.loginRateLimit.window } } },
@@ -117,7 +120,7 @@ export default async function authRoutes(app: FastifyInstance) {
   // own password (distinct from the admin-only /api/users/:id endpoint).
   app.post(
     "/api/auth/change-password",
-    { preHandler: [app.requireAuth, app.requireCsrf] },
+    secured,
     async (req, reply) => {
       const body = parseOrReject(changePasswordSchema, req.body, reply);
       if (!body) return;
@@ -147,7 +150,6 @@ export default async function authRoutes(app: FastifyInstance) {
   );
 
   // ---- Two-factor authentication (every user, for the own login) ----
-  const secured = { preHandler: [app.requireAuth, app.requireCsrf], config: { rateLimit: { max: config.loginRateLimit.max, timeWindow: config.loginRateLimit.window } } };
 
   app.get("/api/auth/2fa", { preHandler: app.requireAuth }, async (req, reply) => reply.send(await twoFactorStatus(req.session!.user.id)));
 

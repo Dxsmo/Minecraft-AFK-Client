@@ -14,6 +14,7 @@ import systemRoutes from "./api/systemRoutes.js";
 import auditLogRoutes from "./api/auditLogRoutes.js";
 import securityRoutes from "./security/routes.js";
 import { isIpBanned } from "./security/ipBans.js";
+import { ipNetwork } from "./security/ipAddress.js";
 import registerWebsocketRoutes from "./websocket/routes.js";
 import { getItemTexture } from "./assets/itemTextures.js";
 import { getAccountItem } from "./assets/accountItems.js";
@@ -54,6 +55,20 @@ export async function buildApp() {
       : false,
   });
 
+  // Must come before the routes: they only inherit what is already set. Without
+  // it a failure would send its internal message to the browser.
+  app.setErrorHandler((err: import("fastify").FastifyError, req, reply) => {
+    req.log.error({ err }, "Unhandled request error");
+    const statusCode = err.statusCode && err.statusCode >= 400 ? err.statusCode : 500;
+    reply.code(statusCode).send({
+      error: statusCode === 500 ? "Internal server error" : err.message,
+    });
+  });
+
+  app.setNotFoundHandler((_req, reply) => {
+    reply.code(404).send({ error: "Not found" });
+  });
+
   // Install upgrade cleanup before any hook can reject a WebSocket request.
   await app.register(websocket, { options: { maxPayload: 256 * 1024, perMessageDeflate: false } });
 
@@ -84,6 +99,8 @@ export async function buildApp() {
   await app.register(rateLimit, {
     max: 400,
     timeWindow: "1 minute",
+    // An IPv6 household owns a whole /64; changing the address must not reset the limits.
+    keyGenerator: req => ipNetwork(req.ip),
   });
 
   await app.register(cookie, { secret: config.session.secret });
@@ -124,18 +141,6 @@ export async function buildApp() {
       .header("Content-Type", "image/png")
       .header("Cache-Control", "public, max-age=604800, immutable")
       .send(buf);
-  });
-
-  app.setErrorHandler((err: import("fastify").FastifyError, req, reply) => {
-    req.log.error({ err }, "Unhandled request error");
-    const statusCode = err.statusCode && err.statusCode >= 400 ? err.statusCode : 500;
-    reply.code(statusCode).send({
-      error: statusCode === 500 ? "Internal server error" : err.message,
-    });
-  });
-
-  app.setNotFoundHandler((_req, reply) => {
-    reply.code(404).send({ error: "Not found" });
   });
 
   return app;

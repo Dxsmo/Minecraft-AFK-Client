@@ -40,8 +40,25 @@ export async function enableTwoFactor(userId: string, code: string): Promise<str
   return count ? codes : null;
 }
 
-/** Accepts a current app code or an unused recovery code. Each works only once, also for simultaneous requests. */
+// Guessing codes from many IP addresses gets nowhere: the limit counts per user.
+const MAX_WRONG_CODES = 10;
+const WRONG_CODE_WINDOW_MS = 15 * 60_000;
+const wrongCodes = new Map<string, number[]>();
+
+/** Accepts a current app code or an unused recovery code; refuses to check any more after too many wrong ones. */
 export async function useSecondFactor(user: Pick<User, "id" | "totpSecret" | "totpEnabledAt" | "recoveryCodes">, input: string): Promise<boolean> {
+  const now = Date.now();
+  const recent = (wrongCodes.get(user.id) ?? []).filter(at => now - at < WRONG_CODE_WINDOW_MS);
+  if (recent.length >= MAX_WRONG_CODES) throw Object.assign(new Error("Too many wrong codes. Please wait 15 minutes."), { statusCode: 429 });
+  // Counted before checking, so that simultaneous guesses count as well.
+  wrongCodes.set(user.id, [...recent, now]);
+  const valid = await checkSecondFactor(user, input);
+  if (valid) wrongCodes.delete(user.id);
+  return valid;
+}
+
+/** Each code works only once, also for simultaneous requests. */
+async function checkSecondFactor(user: Pick<User, "id" | "totpSecret" | "totpEnabledAt" | "recoveryCodes">, input: string): Promise<boolean> {
   if (!user.totpEnabledAt || !user.totpSecret) return false;
   const code = input.replace(/\s/g, "");
   const step = matchTotp(user.totpSecret, code);
@@ -67,5 +84,6 @@ export async function renewRecoveryCodes(userId: string): Promise<string[]> {
 
 export async function disableTwoFactor(userId: string): Promise<void> {
   await prisma.user.update({ where: { id: userId }, data: { totpSecret: null, totpEnabledAt: null, totpLastStep: null, recoveryCodes: "[]" } });
+  wrongCodes.delete(userId);
   await forgetTrustedNetworks(userId);
 }

@@ -122,6 +122,15 @@ describe("two-factor login", () => {
     expect((await from(home, "ip-other", undefined, "another-password")).json().details).toEqual({ twoFactorRequired: true });
   });
 
+  it("stops checking codes after ten wrong ones, no matter from how many addresses", async () => {
+    const { user, secret } = await enabled("guess-user"), admin = await person("guess-admin", "ADMIN");
+    for (let i = 0; i < 10; i++) expect((await login("guess-user", "000000")).statusCode).toBe(401);
+    const blocked = await login("guess-user", nextCode(secret));
+    expect(blocked.statusCode).toBe(429); expect(blocked.json().error).toContain("15 minutes"); expect(blocked.headers["set-cookie"]).toBeUndefined();
+    await admin.send("DELETE", `/api/users/${user.id}/2fa`);
+    expect((await login("guess-user")).statusCode).toBe(200);
+  });
+
   it("needs password and code to renew recovery codes or to switch it off", async () => {
     const { send, secret, recoveryCodes } = await enabled("off-user");
     expect((await send("POST", "/api/auth/2fa/disable", { password: "wrong", code: nextCode(secret) })).statusCode).toBe(400);

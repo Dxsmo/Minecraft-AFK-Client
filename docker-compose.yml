@@ -13,6 +13,9 @@ services:
       dockerfile: Dockerfile
     container_name: afk-backend
     restart: unless-stopped
+    # Nothing inside may gain more rights than it started with.
+    security_opt:
+      - no-new-privileges:true
     logging: *logging
     env_file:
       - .env
@@ -50,6 +53,8 @@ services:
       dockerfile: Dockerfile
     container_name: afk-web
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     logging: *logging
     depends_on:
       backend:
@@ -59,8 +64,10 @@ services:
       # Leave as ":80" if Cloudflare/another proxy terminates TLS instead.
       SITE_ADDRESS: "${SITE_ADDRESS:-:80}"
     ports:
-      - "80:80"
-      - "443:443"
+      # With the Cloudflare Tunnel nobody has to reach these ports directly:
+      # WEB_BIND=127.0.0.1: in .env then closes them for every other device.
+      - "${WEB_BIND:-}80:80"
+      - "${WEB_BIND:-}443:443"
     volumes:
       - caddy_data:/data
       - caddy_config:/config
@@ -77,6 +84,8 @@ services:
     image: cloudflare/cloudflared:latest
     container_name: afk-tunnel
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     logging: *logging
     profiles:
       - tunnel

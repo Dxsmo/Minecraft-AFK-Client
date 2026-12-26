@@ -19,6 +19,7 @@ import { decodeAccountImage, MAX_ACCOUNT_IMAGE_BASE64, replaceAccountImage } fro
 import { accessLookupSchema, accessLookupRateLimit, findAccessUser } from "../users/accessLookup.js";
 import { getMinecraftAvatar } from "../users/minecraftAvatar.js";
 import { accountItems, getAccountItem } from "../assets/accountItems.js";
+import { isInternalHost } from "../security/ipAddress.js";
 
 export default async function accountsRoutes(app: FastifyInstance) {
   app.addHook("preHandler", app.requireAuth);
@@ -134,9 +135,16 @@ export default async function accountsRoutes(app: FastifyInstance) {
   // admins OR any user already assigned to it. Granting *other* users access
   // is allowed for admins and for the account's creator/operator.
 
+  /** Only admins may point a bot at a server inside the home network. */
+  async function rejectsHost(req: FastifyRequest, reply: FastifyReply, host: string): Promise<boolean> {
+    if (req.session!.user.role === "ADMIN" || !(await isInternalHost(host))) return false;
+    reply.code(400).send({ error: "This server address is not allowed" });
+    return true;
+  }
+
   app.post("/api/minecraft/accounts", { preHandler: app.requireCsrf }, async (req, reply) => {
     const body = parseOrReject(createAccountSchema, req.body, reply);
-    if (!body) return;
+    if (!body || await rejectsHost(req, reply, body.serverHost)) return;
 
     const account = await accountsService.createAccount(body, req.session!).catch((err) => {
       if (err.code === "P2002") {
@@ -170,6 +178,8 @@ export default async function accountsRoutes(app: FastifyInstance) {
       reply.code(404).send({ error: "Account not found" });
       return;
     }
+
+    if (body.serverHost !== undefined && body.serverHost !== (await accountsService.getFullAccount(id))?.serverHost && await rejectsHost(req, reply, body.serverHost)) return;
 
     const account = await accountsService.updateAccount(id, body).catch(() => null);
     if (!account) {

@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { buildApp } from "../../src/app.js";
 import { config } from "../../src/config/config.js";
@@ -25,4 +25,25 @@ it("allows 400 authenticated requests per minute and exempts catalog image loads
     expect((await app.inject(request)).statusCode).toBe(429);
     expect((await app.inject({ url: "/api/assets/account-items/diamond_sword.png", remoteAddress: request.remoteAddress })).statusCode).toBe(200);
   } finally { await app.close(); await prisma.user.delete({ where: { id: user.id } }); }
+});
+it("limits guessing the current password and counts a whole IPv6 connection as one visitor", async () => {
+  const app = await buildApp();
+  const user = await prisma.user.create({ data: { username: `limit-${randomUUID()}`, passwordHash: "test" } });
+  try {
+    const session = await createSession(user.id, {});
+    const change = (host: number) => app.inject({ method: "POST", url: "/api/auth/change-password", remoteAddress: `2001:db8:5:5::${host}`, payload: { currentPassword: "guess", newPassword: "new-password" },
+      headers: { cookie: `${config.session.cookieName}=${session.sessionId}`, "x-csrf-token": session.csrfToken } });
+    for (let i = 1; i <= config.loginRateLimit.max; i++) expect((await change(i)).statusCode).toBe(401);
+    expect((await change(99)).statusCode).toBe(429);
+  } finally { await app.close(); await prisma.user.delete({ where: { id: user.id } }); }
+});
+it("never sends internal error messages to the browser", async () => {
+  const app = await buildApp();
+  const user = await prisma.user.create({ data: { username: `limit-${randomUUID()}`, passwordHash: "test" } });
+  const failing = vi.spyOn(prisma.note, "findMany").mockRejectedValue(new Error("SQLITE: /app/data/afk.db is locked"));
+  try {
+    const session = await createSession(user.id, {});
+    const response = await app.inject({ url: "/api/notes", headers: { cookie: `${config.session.cookieName}=${session.sessionId}` } });
+    expect(response.statusCode).toBe(500); expect(response.json()).toEqual({ error: "Internal server error" });
+  } finally { failing.mockRestore(); await app.close(); await prisma.user.delete({ where: { id: user.id } }); }
 });

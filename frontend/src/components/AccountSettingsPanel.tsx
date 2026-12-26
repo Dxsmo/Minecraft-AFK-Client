@@ -342,7 +342,7 @@ export function AccountSettingsPanel({
               <>
                 <Toggle
                   label="Enable Auto Pay"
-                  description="Pays all the money of this account every day at the times below. Auto-sell, spawner and auto button pause for a few seconds. If the account is offline at that time, it is skipped."
+                  description="Sends all the money of this account to a player, every day at the times you choose."
                   checked={autoPayEnabled}
                   onChange={setAutoPayEnabled}
                 />
@@ -366,14 +366,6 @@ export function AccountSettingsPanel({
                   ) : null}
                 </div>
                 <PayTimes times={autoPayTimes} onChange={setAutoPayTimes} />
-                <div className="text-xs" style={{ color: "var(--text-subtle)" }}>
-                  <p className="mb-1">What happens:</p>
-                  <ol className="list-decimal space-y-0.5 pl-5" style={{ color: "var(--text-muted)" }}>
-                    <li><span className="font-mono">/bal</span> reads the balance</li>
-                    <li><span className="font-mono">/pay {payNameValid ? autoPayName.trim() : "name"} amount confirm</span>, twice in a row</li>
-                    <li><span className="font-mono">/bal</span> checks the result. If more than $10,000 is left, step 2 runs again, 3 times at most.</li>
-                  </ol>
-                </div>
                 <div className="flex flex-wrap items-center gap-3">
                   <button type="button" className="btn btn-secondary btn-sm" disabled={!account.autoPayName || paying} onClick={() => void payNow()}>
                     {paying ? "Starting…" : "Pay now"}
