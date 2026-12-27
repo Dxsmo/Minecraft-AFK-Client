@@ -10,6 +10,7 @@ import { microsoftClientOptions } from "../minecraft/microsoftClient.js";
 import { onPositionChange } from "./positionChanges.js";
 import { cacheVersionData, installFastSplitter, installPacketFilter, startEntitySweep } from "./packetFilter.js";
 import { chatText } from "./chatText.js";
+import { startConnectionWatch } from "./connectionWatch.js";
 
 export interface MineflayerSession { bot: Bot; command(command: Command): void; stop(): void }
 
@@ -22,7 +23,9 @@ export function startMineflayer(config: Config, emit: BotOutput, ended: (code: n
     auth: microsoft ? "microsoft" : "offline", version: selectJavaVersion(config.version),
     profilesFolder: config.cache_dir, password: microsoft ? config.password || undefined : undefined,
     ...(microsoft ? microsoftClientOptions(config.cache_dir, "JAVA") : {}),
-    viewDistance: "short", clientSettings: { viewDistance: 4 }, hideErrors: true, checkTimeoutInterval: 60_000,
+    viewDistance: "short", clientSettings: { viewDistance: 4 }, hideErrors: true,
+    // Practically never: connectionWatch.ts decides when a connection is dead.
+    checkTimeoutInterval: 2 ** 31 - 1,
     // Drop excessive physics catch-up after host contention instead of
     // sending a sudden movement burst that triggers server anti-cheat.
     maxCatchupTicks: 1,
@@ -63,7 +66,7 @@ export function startMineflayer(config: Config, emit: BotOutput, ended: (code: n
   };
   const finish = (code: number, event?: Record<string, unknown>) => {
     if (closed) return;
-    closed = true; clearInterval(timer); stopPhysicsWatchdog(); stopEntitySweep(); commands.length = 0; behaviors.dispose(); gateway.dispose();
+    closed = true; clearInterval(timer); stopConnectionWatch(); stopPhysicsWatchdog(); stopEntitySweep(); commands.length = 0; behaviors.dispose(); gateway.dispose();
     if (event) emit(event);
     try { bot.end("AFK client stopped"); } finally { ended(code); }
   };
@@ -72,6 +75,8 @@ export function startMineflayer(config: Config, emit: BotOutput, ended: (code: n
       lastWarning = Date.now(); emit({ type: "warning", message: `Mineflayer: ${error instanceof Error ? error.message : String(error)}` });
     }
   };
+  const stopConnectionWatch = startConnectionWatch(bot, reason => finish(1, { type: "connection_failed", error: reason }),
+    message => emit({ type: "warning", message }));
   const worldReady = () => {
     if (closed || spawned) return;
     profile(); spawned = true;
