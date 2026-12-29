@@ -28,7 +28,7 @@ afterAll(async () => { await app?.close(); });
 
 describe("explicit website announcements", () => {
   it("ships every picture it names", async () => {
-    for (const { image } of websiteUpdate.items) await access(new URL(`../../../frontend/public${image.src}`, import.meta.url));
+    for (const { image } of [...websiteUpdate.items, ...websiteUpdate.earlier.items]) await access(new URL(`../../../frontend/public${image.src}`, import.meta.url));
   });
 
   it("starts unread for every user, and reading status never acknowledges the announcement", async () => {
@@ -37,7 +37,7 @@ describe("explicit website announcements", () => {
       expect(response.statusCode).toBe(200);
       expect(response.headers["cache-control"]).toBe("private, no-store");
       expect(response.json().unread).toBe(true);
-      expect(response.json().announcement.items).toHaveLength(5);
+      expect(response.json().announcement.items).toHaveLength(3);
       expect((await get(index)).json().unread).toBe(true);
       expect((await prisma.user.findUniqueOrThrow({ where: { id: users[index].id } })).lastSeenWebsiteUpdate).toBeNull();
     }

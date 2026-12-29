@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { apiFetch, ApiError } from "./api";
 
+export interface WebsiteFeature { title: string; description: string; hint: string; image?: { src: string; alt: string; width: number; height: number } }
+
 export interface WebsiteUpdateResponse {
   unread: boolean;
   announcement: {
@@ -8,7 +10,9 @@ export interface WebsiteUpdateResponse {
     date: string;
     title: string;
     introduction: string;
-    items: Array<{ title: string; description: string; hint: string; image?: { src: string; alt: string; width: number; height: number } }>;
+    items: WebsiteFeature[];
+    /** What the announcement before this one was about. */
+    earlier: { date: string; items: WebsiteFeature[] };
   };
 }
 

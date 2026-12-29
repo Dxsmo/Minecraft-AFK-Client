@@ -1162,20 +1162,49 @@ html:has(.login-scene) { scrollbar-gutter: auto; background: #040303; }
 }
 .updates-bell:hover { color: var(--text); border-color: var(--border-strong); }
 .updates-bell:focus-visible, .updates-close:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 3px; }
+.updates-bell-body { transform-origin: 12px 2px; }
+.updates-bell-clapper { transform-origin: 12px 4px; }
+.updates-bell:hover .updates-bell-body { animation: updates-bell-ring 0.9s ease-in-out; }
+.updates-bell:hover .updates-bell-clapper { animation: updates-bell-ring 0.9s 0.07s ease-in-out; }
+
+/* Something new: golden, glowing, and it rings every few seconds. */
 .updates-bell-unread, .updates-bell-unread:hover {
-  color: #facc15; border-color: rgba(250, 204, 21, .34);
-  background: linear-gradient(145deg, rgba(250, 204, 21, .12), rgba(250, 204, 21, .035));
-  box-shadow: 0 0 18px rgba(250, 204, 21, .14), inset 0 1px rgba(250, 204, 21, .1);
+  color: #fcd34d; border-color: rgba(250, 204, 21, .5);
+  background: radial-gradient(circle at 50% 42%, rgba(250, 204, 21, .3), rgba(250, 204, 21, .07) 72%);
+  box-shadow: 0 0 20px rgba(250, 204, 21, .28), inset 0 1px rgba(253, 224, 71, .2);
 }
-.updates-bell-unread svg { transform-origin: 50% 15%; animation: updates-bell-ring 5s ease-in-out infinite; }
-.updates-unread-dot { position: absolute; top: 7px; right: 7px; width: 5px; height: 5px; border-radius: 50%; background: #fde047; box-shadow: 0 0 7px rgba(250, 204, 21, .65); }
+.updates-bell-unread::before { content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; box-shadow: 0 0 26px 4px rgba(250, 204, 21, .42); animation: updates-bell-glow 5s ease-in-out infinite; }
+.updates-bell-unread .updates-bell-body { fill: #fbbf24; stroke: #fde68a; }
+.updates-bell-unread .updates-bell-clapper { fill: #fde68a; stroke: #fde68a; }
+.updates-bell-unread .updates-bell-body, .updates-bell-unread:hover .updates-bell-body { animation: updates-bell-ringing 5s ease-in-out infinite; }
+.updates-bell-unread .updates-bell-clapper, .updates-bell-unread:hover .updates-bell-clapper { animation: updates-bell-ringing 5s 0.07s ease-in-out infinite; }
+.updates-bell-waves { opacity: 0; transform-origin: 12px 9px; animation: updates-bell-waves 5s ease-out infinite; }
+.updates-count { position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; font-size: 10.5px; font-weight: 750; line-height: 18px; text-align: center; color: #221a02; background: #fcd34d; box-shadow: 0 0 0 3px var(--bg), 0 0 10px rgba(250, 204, 21, .5); }
 @keyframes updates-bell-ring {
-  0%, 8%, 100% { transform: rotate(0); }
-  1.5%, 4.5% { transform: rotate(12deg); }
-  3%, 6% { transform: rotate(-10deg); }
-  7% { transform: rotate(4deg); }
+  0%, 100% { transform: rotate(0); }
+  15%, 55% { transform: rotate(13deg); }
+  35% { transform: rotate(-13deg); }
+  75% { transform: rotate(-6deg); }
+}
+@keyframes updates-bell-ringing {
+  0%, 22%, 100% { transform: rotate(0); }
+  3%, 9% { transform: rotate(15deg); }
+  6%, 12% { transform: rotate(-14deg); }
+  15% { transform: rotate(8deg); }
+  18.5% { transform: rotate(-4deg); }
+}
+@keyframes updates-bell-waves {
+  0%, 24%, 100% { opacity: 0; transform: scale(.82); }
+  4%, 11% { opacity: 1; transform: scale(1); }
+  7.5% { opacity: .35; transform: scale(.92); }
+  15% { opacity: .8; }
+}
+@keyframes updates-bell-glow {
+  0%, 30%, 100% { opacity: .35; }
+  8% { opacity: 1; }
 }
 .website-version-compact { gap: 6px; }
+.website-version-compact .updates-count { top: -3px; }
 .website-version-compact .version-badge { padding: 7px; border-radius: 9px; box-shadow: none; }
 .website-version-compact .version-icon, .website-version-compact .version-spark { display: none; }
 .website-version-compact .version-text { font-size: 10px; letter-spacing: .04em; }
@@ -1199,6 +1228,7 @@ html:has(.login-scene) { scrollbar-gutter: auto; background: #040303; }
 .updates-release { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 10px; font-weight: 500; color: var(--text-muted); margin-bottom: 17px; }
 .updates-release-dot { width: 5px; height: 5px; border-radius: 50%; background: #a3bda3; }
 .updates-release time { margin-left: auto; color: var(--text-subtle); font-size: 10px; }
+.updates-earlier { margin: 26px 0 12px; padding-top: 18px; border-top: 1px solid var(--border); }
 .updates-list { display: flex; flex-direction: column; gap: 10px; list-style: none; padding: 0; margin: 0; }
 .updates-feature { border: 1px solid var(--border); border-radius: 12px; padding: 17px; background: oklch(0.93 calc(var(--chroma) * 0.4) var(--hue) / .018); }
 .updates-feature { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 18px; align-items: center; }
@@ -1226,7 +1256,8 @@ html:has(.login-scene) { scrollbar-gutter: auto; background: #040303; }
   .updates-footer { padding: 12px 16px; gap: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .updates-bell-unread svg { animation: none; }
+  .updates-bell .updates-bell-body, .updates-bell .updates-bell-clapper, .updates-bell-unread::before { animation: none !important; }
+  .updates-bell-waves { animation: none; opacity: .8; }
   .updates-bell { transition: none; }
 }
 

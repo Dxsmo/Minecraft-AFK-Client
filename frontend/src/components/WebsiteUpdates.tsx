@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import type { useWebsiteUpdates } from "../lib/useWebsiteUpdates";
+import type { useWebsiteUpdates, WebsiteFeature } from "../lib/useWebsiteUpdates";
 
 type Updates = ReturnType<typeof useWebsiteUpdates>;
 
@@ -16,10 +16,12 @@ export function WebsiteVersion({ updates, compact = false }: { updates: Updates;
       aria-label={unread ? "Show updates – new updates available" : "Show updates"}
       aria-haspopup="dialog" aria-expanded={updates.open} aria-controls={updates.open ? "website-updates" : undefined}
       title={unread ? "New updates available" : "Show updates"} onClick={updates.show}>
-      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4M12 2V1" />
+      <svg className="updates-bell-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path className="updates-bell-clapper" d="M10.2 19.6a1.9 1.9 0 0 0 3.6 0" />
+        <path className="updates-bell-body" d="M12 3.2V2M12 3.2a5.6 5.6 0 0 0-5.6 5.6c0 5.1-2.2 6.3-2.2 7.9h15.6c0-1.6-2.2-2.8-2.2-7.9A5.6 5.6 0 0 0 12 3.2Z" />
+        {unread && <path className="updates-bell-waves" d="M2.5 10A10.5 10.5 0 0 1 4.6 3.7M21.5 10A10.5 10.5 0 0 0 19.4 3.7" />}
       </svg>
-      {unread && <span className="updates-unread-dot" aria-hidden="true" />}
+      {unread && <span className="updates-count" aria-hidden="true">{updates.data?.announcement.items.length}</span>}
     </button>
   </div>;
 }
@@ -57,13 +59,25 @@ export function WebsiteUpdatesDialog({ updates }: { updates: Updates }) {
       {updates.loading && !announcement && <p role="status">Loading updates…</p>}
       {updates.error && <div className="updates-error" role="alert"><p>{updates.error}</p><button type="button" className="btn btn-ghost btn-sm" onClick={updates.retry}>Try again</button></div>}
       {announcement && <>
-        <div className="updates-release"><span className="updates-release-dot" aria-hidden="true" />Website update <time dateTime={announcement.date}>{new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(announcement.date))}</time></div>
-        <ol className="updates-list">{announcement.items.map(item => <li key={item.title} className="updates-feature">
-          {item.image && <a href={item.image.src} target="_blank" rel="noreferrer" title="Open the picture"><img {...item.image} className="updates-image" loading="lazy" /></a>}
-          <div><h3>{item.title}</h3><p>{item.description}</p>{item.hint && <p className="updates-hint">{item.hint}</p>}</div>
-        </li>)}</ol>
+        <div className="updates-release"><span className="updates-release-dot" aria-hidden="true" />Website update <ReleaseDate date={announcement.date} /></div>
+        <Features items={announcement.items} />
+        {announcement.earlier.items.length > 0 && <>
+          <div className="updates-release updates-earlier">Earlier <ReleaseDate date={announcement.earlier.date} /></div>
+          <Features items={announcement.earlier.items} />
+        </>}
       </>}
     </div>
     <footer className="updates-footer"><p>Click the bell to read this again.</p><button type="button" className="btn btn-primary btn-sm" onClick={updates.close}>Got it</button></footer>
   </dialog>, document.body);
+}
+
+function ReleaseDate({ date }: { date: string }) {
+  return <time dateTime={date}>{new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(date))}</time>;
+}
+
+function Features({ items }: { items: WebsiteFeature[] }) {
+  return <ol className="updates-list">{items.map(item => <li key={item.title} className="updates-feature">
+    {item.image && <a href={item.image.src} target="_blank" rel="noreferrer" title="Open the picture"><img {...item.image} className="updates-image" loading="lazy" /></a>}
+    <div><h3>{item.title}</h3><p>{item.description}</p>{item.hint && <p className="updates-hint">{item.hint}</p>}</div>
+  </li>)}</ol>;
 }

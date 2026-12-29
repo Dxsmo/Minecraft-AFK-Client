@@ -8,22 +8,50 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
 const graph = (amount = 42) => ({ end: new Date(Math.floor(Date.now() / 300_000) * 300_000).toISOString(), bucketMs: 300_000, total: amount });
 const path = "/minecraft/accounts/a/earnings/history?range=1h";
 
-it("bounds reads and mutations and preserves explicit caller cancellation", async () => {
-  vi.stubGlobal("document", { cookie: "" });
-  const deadline = new AbortController();
-  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
-  const fetch = vi.fn().mockResolvedValue(json({}));
-  vi.stubGlobal("fetch", fetch);
-  await api.post("/auth/logout");
-  expect(timeout).toHaveBeenLastCalledWith(3000);
-  await api.post("/auth/login", { username: "test", password: "test" });
-  expect(timeout).toHaveBeenLastCalledWith(20000);
-  const caller = new AbortController();
-  await apiFetch("/minecraft/accounts", { signal: caller.signal });
-  const signal = fetch.mock.calls.at(-1)![1].signal;
-  caller.abort();
-  expect(signal.aborted).toBe(true);
-  expect(deadline.signal.aborted).toBe(false);
+/** A connection that never answers, like a phone's right after waking up. */
+const stuck = (_url: string, { signal }: RequestInit) => new Promise<Response>((_resolve, reject) => {
+  signal!.addEventListener("abort", () => reject(signal!.reason), { once: true });
+});
+
+it("gives up a stuck mutation after its limit and never sends it twice", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.stubGlobal("document", { cookie: "" });
+    const fetch = vi.fn(stuck);
+    vi.stubGlobal("fetch", fetch);
+    for (const [target, limit] of [["/auth/logout", 3000], ["/auth/login", 20_000]] as const) {
+      fetch.mockClear();
+      const failed = vi.fn();
+      void api.post(target).catch(failed);
+      await vi.advanceTimersByTimeAsync(limit - 1); expect(failed).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1); expect(failed).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(60_000); expect(fetch).toHaveBeenCalledOnce();
+    }
+  } finally { vi.useRealTimers(); }
+});
+
+it("repeats a stuck read soon, but only until the caller cancels", async () => {
+  vi.useFakeTimers();
+  try {
+    const fetch = vi.fn().mockImplementationOnce(stuck).mockImplementation(() => Promise.resolve(json([1])));
+    vi.stubGlobal("fetch", fetch);
+    const accounts = api.get("/minecraft/accounts");
+    await vi.advanceTimersByTimeAsync(6400);
+    await expect(accounts).resolves.toEqual([1]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    fetch.mockReset().mockImplementation(stuck);
+    const caller = new AbortController(), failed = vi.fn();
+    void apiFetch("/minecraft/accounts", { signal: caller.signal }).catch(failed);
+    await vi.advanceTimersByTimeAsync(1000); caller.abort(); await vi.advanceTimersByTimeAsync(60_000);
+    expect(failed).toHaveBeenCalledOnce(); expect(fetch).toHaveBeenCalledOnce();
+
+    fetch.mockClear();
+    const lost = vi.fn();
+    void api.get("/minecraft/accounts").catch(lost);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(lost).toHaveBeenCalledOnce(); expect(fetch).toHaveBeenCalledTimes(3);
+  } finally { vi.useRealTimers(); }
 });
 
 it("shares pending GETs and allows one subscriber to cancel without cancelling other readers", async () => {
@@ -57,8 +85,8 @@ it("caches completed graph intervals until the boundary and isolates ranges/acco
   expect(fetch).toHaveBeenCalledTimes(4);
 });
 
-it("never caches failures or normal GET responses", async () => {
-  const fetch = vi.fn().mockResolvedValueOnce(json({ error: "Busy" }, 503))
+it("never caches failures or normal GET responses, and waits for a restarting server", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(json({ error: "Broken" }, 500))
     .mockImplementation(() => Promise.resolve(json(graph())));
   vi.stubGlobal("fetch", fetch);
   await expect(api.get(path)).rejects.toBeInstanceOf(ApiError);
@@ -66,6 +94,9 @@ it("never caches failures or normal GET responses", async () => {
   await api.get("/minecraft/accounts");
   await api.get("/minecraft/accounts");
   expect(fetch).toHaveBeenCalledTimes(4);
+  fetch.mockResolvedValueOnce(json({ error: "Bad gateway" }, 502));
+  await expect(api.get("/minecraft/accounts")).resolves.toMatchObject({ total: 42 });
+  expect(fetch).toHaveBeenCalledTimes(6);
 });
 
 it("clears cached data across mutations, authentication failures and confirmed sales", async () => {
