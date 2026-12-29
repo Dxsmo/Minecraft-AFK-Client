@@ -1,11 +1,21 @@
 import { z } from "zod";
 import { isSlashCommand } from "../minecraft/slashCommands.js";
 import { SPAWNER_INTERVAL_MAX_MINUTES, SPAWNER_TYPE_IDS } from "../minecraft/spawners.js";
-import { DEFAULT_PAY_TIME, isPayName, MAX_PAY_TIMES, PAY_TIME } from "../minecraft/autoPay.js";
+import { arePayShares, DEFAULT_PAY_TIME, isPayName, MAX_PAY_SHARES, MAX_PAY_TIMES, PAY_TIME } from "../minecraft/autoPay.js";
 import { MAX_TPA_NAMES, TPA_NAME } from "../minecraft/quickActions.js";
 
-/** Receiver of the daily Auto Pay ("" = none). */
-const autoPayName = z.string().trim().refine(name => name === "" || isPayName(name), { message: "Invalid Minecraft name" });
+/** Who gets how much of the balance; none, or exactly 100 % together. */
+const autoPayReceivers = z.array(z.object({
+  name: z.string().trim().refine(isPayName, { message: "Every player needs a valid Minecraft name" }),
+  percent: z.number().int().min(1).max(100),
+})).max(MAX_PAY_SHARES).refine(shares => !shares.length || arePayShares(shares), { message: "Every player may appear once, and the shares must be 100 % together" });
+
+/**
+ * The website's own name of an account. Anything readable is fine, also
+ * ".Name", spaces and special characters: the Minecraft login uses the
+ * Microsoft account, never this name.
+ */
+const accountName = z.string().trim().min(1, "Enter an account name").max(32).regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u, "This name contains invisible characters");
 
 /** When Auto Pay runs; stored sorted and without duplicates. */
 const autoPayTimes = z.array(z.string().regex(PAY_TIME, "Times look like 00:00")).min(1).max(MAX_PAY_TIMES);
@@ -28,7 +38,7 @@ const spawnerActions = z
 export const createAccountSchema = z
   .object({
     // The display name shown on the website.
-    name: z.string().min(2).max(32).regex(/^[a-zA-Z0-9_-]+$/),
+    name: accountName,
     // Optional cosmetic label shown on the website (may contain spaces). Empty
     // falls back to `name`. Never sent to the Minecraft server.
     displayName: z.string().max(48).default(""),
@@ -56,7 +66,7 @@ export const createAccountSchema = z
     spawnerMode: z.enum(["ONCE", "INTERVAL"]).default("ONCE"),
     spawnerIntervalMinutes: z.coerce.number().int().min(1).max(SPAWNER_INTERVAL_MAX_MINUTES).default(15),
     autoPayEnabled: z.boolean().default(false),
-    autoPayName: autoPayName.default(""),
+    autoPayReceivers: autoPayReceivers.default([]).transform((v) => JSON.stringify(v)),
     autoPayTimes: autoPayTimes.default([DEFAULT_PAY_TIME]).transform(storeTimes),
   });
 
@@ -68,7 +78,7 @@ export const createAccountSchema = z
  * they're simply not part of this schema).
  */
 export const updateAccountSchema = z.object({
-  name: z.string().min(2).max(32).regex(/^[a-zA-Z0-9_-]+$/).optional(),
+  name: accountName.optional(),
   displayName: z.string().max(48).optional(),
   minecraftVersion: z.string().max(16).optional(),
   serverHost: z.string().min(1).max(255).optional(),
@@ -86,14 +96,17 @@ export const updateAccountSchema = z.object({
   spawnerMode: z.enum(["ONCE", "INTERVAL"]).optional(),
   spawnerIntervalMinutes: z.coerce.number().int().min(1).max(SPAWNER_INTERVAL_MAX_MINUTES).optional(),
   autoPayEnabled: z.boolean().optional(),
-  autoPayName: autoPayName.optional(),
+  autoPayReceivers: autoPayReceivers.optional().transform((v) => (v ? JSON.stringify(v) : undefined)),
   autoPayTimes: autoPayTimes.optional().transform((v) => (v ? storeTimes(v) : undefined)),
 });
 
-/** Replaces the TPA quick-button name list of an account. */
-export const tpaNamesSchema = z.object({
+/** Replaces a quick-button name list (TPA or PAY) of an account. */
+export const quickNamesSchema = z.object({
   names: z.array(z.string().regex(TPA_NAME)).max(MAX_TPA_NAMES),
 });
+
+/** One of the saved PAY names. */
+export const payToSchema = z.object({ name: z.string().regex(TPA_NAME) });
 
 export const assignUsersSchema = z.object({
   userIds: z.array(z.string().min(1).max(160)).max(10000),

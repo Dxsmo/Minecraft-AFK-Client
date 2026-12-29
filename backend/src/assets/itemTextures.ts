@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import mcAssets from "minecraft-assets";
 
 // The item/block textures come from the `minecraft-assets` package (installed
@@ -34,4 +35,16 @@ export function getItemTexture(rawName: string): Buffer | null {
   }
   cache.set(key, buf);
   return buf;
+}
+
+/** Only these files are ever read from the package. */
+const HEARTS = new Set(["hardcore_full.png", "container_hardcore.png"]);
+const hearts = new Map<string, Promise<Buffer | null>>();
+
+/** One of the hearts of the game's own health bar (9x9 PNG). */
+export function getHeartTexture(name: string): Promise<Buffer | null> {
+  if (!HEARTS.has(name)) return Promise.resolve(null);
+  let heart = hearts.get(name);
+  if (!heart) hearts.set(name, heart = readFile(`${assets?.directory}/gui/sprites/hud/heart/${name}`).catch(() => null));
+  return heart;
 }

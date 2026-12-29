@@ -112,7 +112,7 @@ describe("Bedrock automation with the installed wire codec", () => {
     const run = async (ms: number) => { for (let t = 0; t < ms; t += 50) { await vi.advanceTimersByTimeAsync(50); behavior.onTick(); await vi.advanceTimersByTimeAsync(0); } };
     const commands = () => packets.filter(packet => packet.name === "command_request").map(packet => packet.params.command);
     behavior.markSpawned(); await run(3000);
-    behavior.startPayment(".BuOG7527", 1000); await run(200);
+    behavior.startPayment([{ name: ".BuOG7527", percent: 100 }], 1000); await run(200);
     behavior.enqueueChat("/home farm"); await run(1500);
     expect(commands()).toEqual(["/bal"]);
     behavior.onChat(null, "[HugoSMP] Dein Kontostand: $5.151.585,76"); await run(3500);

@@ -3,6 +3,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { useAuth } from "../lib/useAuth";
 import { Suspense, useEffect, useState } from "react";
 import { useWebsiteUpdates } from "../lib/useWebsiteUpdates";
+import { DeathAlerts } from "./DeathAlerts";
 import { WebsiteUpdatesDialog, WebsiteVersion } from "./WebsiteUpdates";
 
 type IconName = "notes" | "dashboard" | "users" | "system" | "logs" | "settings";
@@ -99,7 +100,7 @@ export function Layout() {
           <span
             className="brand-mark flex h-9 w-9 shrink-0 items-center justify-center rounded-lg p-1.5"
           >
-            <img src="/desmodus-head.svg" alt="" className="h-full w-full object-contain" />
+            <img src="/desmodus-head.webp" alt="" className="h-full w-full object-contain" />
           </span>
           <div className="hidden leading-tight sm:block">
             <h1 className="text-sm font-semibold" style={{ color: "var(--text)" }}>
@@ -180,6 +181,7 @@ export function Layout() {
           </NavLink>
         ))}
       </nav>
+      <DeathAlerts />
       {updates.open && <WebsiteUpdatesDialog updates={updates} />}
     </div>
   );
@@ -187,7 +189,7 @@ export function Layout() {
 
 function LinkBrand() {
   return <NavLink to="/dashboard" className="mobile-brand" aria-label="Minecraft AFK Accounts">
-    <img src="/desmodus-head.svg" alt="" width="28" height="28" />
+    <img src="/desmodus-head.webp" alt="" width="28" height="28" />
     <span>AFK</span>
   </NavLink>;
 }

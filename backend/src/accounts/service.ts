@@ -3,17 +3,17 @@ import type { CreateAccountInput, UpdateAccountInput } from "./schemas.js";
 import type { SessionContext } from "../auth/session.js";
 import { parseSpawnerActions } from "../minecraft/spawners.js";
 import { parseNameList } from "../minecraft/quickActions.js";
-import { parsePayTimes } from "../minecraft/autoPay.js";
+import { parsePayShares, parsePayTimes } from "../minecraft/autoPay.js";
 import { dashboardAccounts } from "./visibility.js";
 import { applyAccountOrder, getAccountOrder, updatePreferences } from "../profile/service.js";
 
 /** Decode the remaining JSON settings for API clients. */
-function present<T extends { id: string; image: { revision: string } | null; spawnerActions: string; homesJson: string; tpaNames: string; autoPayTimes: string }>(account: T) {
-  const { image, spawnerActions, homesJson, tpaNames, autoPayTimes, ...rest } = account;
+function present<T extends { id: string; image: { revision: string } | null; spawnerActions: string; homesJson: string; tpaNames: string; payNames: string; autoPayTimes: string; autoPayReceivers: string }>(account: T) {
+  const { image, spawnerActions, homesJson, tpaNames, payNames, autoPayTimes, autoPayReceivers, ...rest } = account;
   return { ...rest, imageUrl: image ? `/api/minecraft/accounts/${account.id}/image?v=${image.revision}` : null,
     spawnerActions: parseSpawnerActions(spawnerActions),
-    autoPayTimes: parsePayTimes(autoPayTimes),
-    homes: parseNameList(homesJson, "home"), tpaNames: parseNameList(tpaNames, "tpa") };
+    autoPayTimes: parsePayTimes(autoPayTimes), autoPayReceivers: parsePayShares(autoPayReceivers),
+    homes: parseNameList(homesJson, "home"), tpaNames: parseNameList(tpaNames, "tpa"), payNames: parseNameList(payNames, "tpa") };
 }
 
 /**
@@ -44,10 +44,11 @@ const publicAccountSelect = {
   spawnerEnabled: true,
   spawnerIntervalMinutes: true,
   autoPayEnabled: true,
-  autoPayName: true,
+  autoPayReceivers: true,
   autoPayTimes: true,
   homesJson: true,
   tpaNames: true,
+  payNames: true,
   status: true,
   dashboardOrder: true,
   createdAt: true,
@@ -159,11 +160,17 @@ export async function createAccount(input: CreateAccountInput, creator: SessionC
   return present(account);
 }
 
-/** Stores the TPA quick-button names (deduplicated, original order). */
-export async function setTpaNames(id: string, names: string[]) {
+/** Stores the names of the TPA or PAY quick buttons (deduplicated, original order). */
+export async function setQuickNames(id: string, list: "tpaNames" | "payNames", names: string[]) {
   const unique = [...new Set(names)];
-  await prisma.minecraftAccount.update({ where: { id }, data: { tpaNames: JSON.stringify(unique) } });
+  await prisma.minecraftAccount.update({ where: { id }, data: { [list]: JSON.stringify(unique) } });
   return unique;
+}
+
+/** Only a saved name can be paid with the quick button. */
+export async function hasPayName(id: string, name: string): Promise<boolean> {
+  const account = await prisma.minecraftAccount.findUnique({ where: { id }, select: { payNames: true } });
+  return parseNameList(account?.payNames, "tpa").includes(name);
 }
 
 export async function updateAccount(id: string, input: UpdateAccountInput) {

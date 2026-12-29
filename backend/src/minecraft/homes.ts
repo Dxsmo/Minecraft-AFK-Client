@@ -1,12 +1,13 @@
 /**
- * Collects the answer to "/homes" from consecutive server chat lines:
+ * Collects the answer to "/homes" from the server's chat lines:
  *
  *   [HugoSMP] Deine Homes:
  *   – s
  *   – melon
  *
- * The list ends at the first line that is not an item, or when no further
- * item arrives within `idleMs`. Only server lines (no player sender) count.
+ * Other server lines (a sale, an announcement) can arrive in between and are
+ * ignored; the list ends when no further item arrives within `idleMs`. Only
+ * server lines (no player sender) count.
  */
 export const MAX_HOMES = 64;
 const HEADER = /^(?:\[[^\]]{1,32}\]\s*)?(?:deine homes|your homes|homes)\b[^:]{0,24}:\s*(.*)$/i;
@@ -40,12 +41,9 @@ export class HomesCollector {
     }
     if (!this.items) return;
     const item = clean.match(ITEM)?.[1];
-    if (item && isHomeName(item)) {
-      if (this.items.length < MAX_HOMES && !this.items.includes(item)) this.items.push(item);
-      this.lastAt = now;
-      return;
-    }
-    this.finish();
+    if (!item || !isHomeName(item)) return;
+    if (this.items.length < MAX_HOMES && !this.items.includes(item)) this.items.push(item);
+    this.lastAt = now;
   }
 
   /** Call periodically; ends a list after `idleMs` without a new item. */

@@ -63,9 +63,10 @@ export interface ClientRuntimeConfig {
   /** "ONCE": only the Clean-Spawner button; "INTERVAL": also every `spawnerIntervalMinutes`. */
   spawnerMode: "ONCE" | "INTERVAL";
   spawnerIntervalMinutes: number;
-  /** Pays the whole balance to `autoPayName` every day at each of `autoPayTimes` ("HH:MM", German time). */
+  /** Splits the whole balance between `autoPayReceivers` every day at each of `autoPayTimes` ("HH:MM", German time). */
   autoPayEnabled?: boolean;
-  autoPayName?: string;
+  /** Complete (100 % together) or empty. */
+  autoPayReceivers?: { name: string; percent: number }[];
   autoPayTimes?: string[];
   /** Last known homes from "/homes" (persisted in homesJson). */
   homes?: string[];

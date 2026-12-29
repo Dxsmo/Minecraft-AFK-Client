@@ -8,7 +8,8 @@ import { createStatusPersistence } from "./statusPersistence.js";
 import { persistSellEarning } from "./earningPersistence.js";
 import { parseSpawnerActions, resolveSpawnerActions } from "./spawners.js";
 import { parseNameList } from "./quickActions.js";
-import { parsePayTimes } from "./autoPay.js";
+import { parsePayShares, parsePayTimes } from "./autoPay.js";
+import { recordDeath } from "../deaths/service.js";
 import type { MinecraftAccount } from "@prisma/client";
 
 export type ConsoleEventListener = (event: ConsoleEvent) => void;
@@ -41,7 +42,7 @@ function toRuntimeConfig(account: MinecraftAccount): ClientRuntimeConfig {
     spawnerMode: account.spawnerMode === "INTERVAL" ? "INTERVAL" : "ONCE",
     spawnerIntervalMinutes: account.spawnerIntervalMinutes,
     autoPayEnabled: account.autoPayEnabled,
-    autoPayName: account.autoPayName,
+    autoPayReceivers: parsePayShares(account.autoPayReceivers),
     autoPayTimes: parsePayTimes(account.autoPayTimes),
     homes: parseNameList(account.homesJson),
   };
@@ -157,6 +158,11 @@ export class ClientManager {
         .catch((err) => {
           if (!err || typeof err !== "object" || !("code" in err) || err.code !== "P2025") logger.error({ err }, "Failed to persist homes");
         });
+    });
+    client.on("death", ({ minecraftAccountId, message }: { minecraftAccountId: string; message: string }) => {
+      recordDeath(minecraftAccountId, message).catch((err) => {
+        if (err?.code !== "P2003") logger.error({ err }, "Failed to persist a death"); // P2003: account just deleted
+      });
     });
     client.on("earning", ({ minecraftAccountId, amount }: { minecraftAccountId: string; amount: number }) => {
       const createdAt = new Date();

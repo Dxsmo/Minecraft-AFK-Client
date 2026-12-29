@@ -120,6 +120,14 @@ export function AccountDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
+  const failed = !!error && !account;
+  useEffect(() => {
+    if (!failed) return;
+    const timer = setInterval(() => { if (!document.hidden) void load(); }, 5000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [failed, id]);
+
   async function runAction(action: "start" | "stop" | "restart") {
     if (!id) return;
     try {
@@ -325,7 +333,7 @@ export function AccountDetailPage() {
       {tab === "console" && (
         <div key="console" className="tab-panel account-console-tab" data-quick-actions={!compact}>
           {!compact && id && (
-            <QuickActions accountId={id} homes={status?.homes ?? account.homes ?? NO_NAMES} tpaNames={account.tpaNames ?? NO_NAMES}
+            <QuickActions accountId={id} homes={status?.homes ?? account.homes ?? NO_NAMES} tpaNames={account.tpaNames ?? NO_NAMES} payNames={account.payNames ?? NO_NAMES}
               online={liveStatus === "ONLINE"} onCommand={submitCommand} />
           )}
           <ConsoleView key={id} followRequest={consoleFollowRequest} logs={logs} className="account-console-output" />

@@ -14,6 +14,24 @@ export interface ConsoleEventMsg {
   reason?: string;
 }
 
+/** The newest lines come first over the socket; everything older follows compressed over HTTP. */
+const FIRST_LINES = 200;
+/** A connection attempt that hangs longer than this is started again. */
+const CONNECT_TIMEOUT_MS = 8_000;
+
+/** Runs `wake` when the page is used again after a while, or the device is back online: old connections are usually dead then. */
+export function onWake(wake: () => void): () => void {
+  let hiddenAt = document.hidden ? Date.now() : 0;
+  const visibility = () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (hiddenAt && Date.now() - hiddenAt > 15_000) wake();
+    hiddenAt = 0;
+  };
+  document.addEventListener("visibilitychange", visibility);
+  window.addEventListener("online", wake);
+  return () => { document.removeEventListener("visibilitychange", visibility); window.removeEventListener("online", wake); };
+}
+
 /**
  * Connects to the per-account live console WebSocket and keeps a rolling
  * log buffer + latest status in sync. Automatically reconnects the browser
@@ -68,7 +86,7 @@ export function useAccountConsole(accountId: string | undefined, renderLogs = tr
       refreshing = true;
       try {
         const [history, account] = await Promise.all([
-          api.get<ConsoleLogEntry[]>(`/minecraft/accounts/${accountId}/logs?limit=${CONSOLE_HISTORY_PAGE_SIZE}`, { signal: controller.signal }),
+          api.get<ConsoleLogEntry[]>(`/minecraft/accounts/${accountId}/logs?limit=${FIRST_LINES}`, { signal: controller.signal }),
           api.get<{ live?: LiveStatus }>(`/minecraft/accounts/${accountId}`, { signal: controller.signal }),
         ]);
         if (cancelled) return;
@@ -103,19 +121,32 @@ export function useAccountConsole(accountId: string | undefined, renderLogs = tr
         }).catch(() => {
           if (!cancelled && !receivedHistory) setHistoryError("The console history could not be loaded. Please try again.");
         });
-    }, 1500);
+    }, 4000);
+    let loadedOlder = false;
+    /** Once per visit, after the newest lines are on the screen. */
+    async function loadOlder() {
+      if (loadedOlder) return;
+      loadedOlder = true;
+      try {
+        pendingHistory = await api.get<ConsoleLogEntry[]>(`/minecraft/accounts/${accountId}/logs?limit=${CONSOLE_HISTORY_PAGE_SIZE}`, { signal: controller.signal });
+        flush();
+      } catch { loadedOlder = false; }
+    }
 
     function connect() {
       const proto = window.location.protocol === "https:" ? "wss" : "ws";
-      const socket = new WebSocket(`${proto}://${window.location.host}/ws/accounts/${accountId}`);
+      const socket = new WebSocket(`${proto}://${window.location.host}/ws/accounts/${accountId}?history=${FIRST_LINES}`);
       socketRef.current = socket;
       let opened = false;
+      const connectTimer = setTimeout(() => { if (!opened) socket.close(); }, CONNECT_TIMEOUT_MS);
 
       socket.onopen = () => { opened = true; lastMessage = Date.now(); if (!cancelled && socketRef.current === socket) setConnected(true); };
       socket.onclose = event => {
+        clearTimeout(connectTimer);
         if (socketRef.current !== socket) return;
         if (!cancelled) {
           setConnected(false);
+          loadedOlder = false;
           if (!opened || event?.code === 4401 || event?.code === 4403) void api.get("/auth/me").catch(() => undefined);
           if (event?.code === 4401 || event?.code === 4403) {
             setHistoryError("Access has expired or was removed. Please open the account again."); return;
@@ -134,7 +165,8 @@ export function useAccountConsole(accountId: string | undefined, renderLogs = tr
           clearTimeout(historyTimer);
           historyController.abort();
           setHistoryError(null);
-          pendingHistory = msg.logs.slice(-MAX_ACCOUNT_CONSOLE_LOGS); flush();
+          pendingHistory = mergeConsoleHistory(pendingHistory ?? [], msg.logs); flush();
+          if (msg.logs.length >= FIRST_LINES) void loadOlder();
         } else if (msg.type === "console" && msg.event) {
           const e = msg.event;
           pending.push({ id: e.id ?? `${e.timestamp}-${Math.random()}`, minecraftAccountId: e.minecraftAccountId, type: e.type, message: e.message, createdAt: e.timestamp });
@@ -149,8 +181,11 @@ export function useAccountConsole(accountId: string | undefined, renderLogs = tr
     }
 
     connect();
+    // The close handler connects again.
+    const stopWake = onWake(() => socketRef.current?.close());
     return () => {
       cancelled = true;
+      stopWake();
       clearTimeout(retryTimer);
       clearInterval(recoveryTimer);
       clearTimeout(receiptRefresh);
@@ -191,8 +226,10 @@ export function useDashboardSocket(
       socket = new WebSocket(`${proto}://${window.location.host}/ws/dashboard`);
       const current = socket;
       let opened = false;
+      const connectTimer = setTimeout(() => { if (!opened) current.close(); }, CONNECT_TIMEOUT_MS);
       current.onopen = () => { opened = true; };
       current.onclose = event => {
+        clearTimeout(connectTimer);
         if (cancelled || socket !== current) return;
         if (!opened || event?.code === 4401 || event?.code === 4403) void api.get("/auth/me").catch(() => undefined);
         if (event?.code === 4401 || event?.code === 4403) return;
@@ -225,8 +262,10 @@ export function useDashboardSocket(
     }
 
     connect();
+    const stopWake = onWake(() => socket?.close());
     return () => {
       cancelled = true;
+      stopWake();
       clearTimeout(retryTimer);
       socket?.close();
     };

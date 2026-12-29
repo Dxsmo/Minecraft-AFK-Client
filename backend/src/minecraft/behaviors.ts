@@ -2,7 +2,7 @@ import { isBlockedAfkCommand, AFK_BLOCK_MESSAGE } from "../minecraft/slashComman
 import { matchText, readMultiplier, tooltipText } from "../minecraft/sellMultipliers.js";
 import { getSpawnerType, SPAWNER_INTERVAL_MAX_MINUTES, SPAWNER_TYPES } from "../minecraft/spawners.js";
 import { ChatBudget, MANUAL_CHAT_LIMIT } from "../minecraft/chatBudget.js";
-import { parseBalance } from "../minecraft/autoPay.js";
+import { parseBalance, splitAmount, type PayShare } from "../minecraft/autoPay.js";
 
 export type BehaviorConfig = { crouch_enabled?: boolean; auto_button?: "off" | "left" | "right"; autosell_enabled?: boolean;
   /** The /sell menu stays open: items are shifted in continuously and its sell button is clicked every interval. */
@@ -66,16 +66,33 @@ const PAY_BALANCE_TIMEOUT_MS = 15_000;
 const PAY_GAP_MS = 1000;
 /** Before /bal checks the result. */
 const PAY_CHECK_MS = 2000;
-/** Up to this much may stay on the account; more means that the payment did not go through. */
-const PAY_REST_LIMIT = 10_000;
+/** Before a share is sent once more, a second /bal makes sure that it really did not go out. */
+const PAY_RECHECK_MS = 3000;
+/** Up to this much (or half of a small payment) may be missing; more means that the payment did not go through. */
+const PAY_REST_LIMIT = 10_000n;
 const PAY_MAX_ROUNDS = 3;
-type Payment = { name: string; startAt: number; deadline: number; step: "prepare" | "ask" | "balance" | "pay"; next: number;
-  amount: string | null; sent: number; rounds: number; resumeSpawner: "manual" | "interval" | null };
+/**
+ * One run through all receivers. Whoever gets everything that is left is paid
+ * as before (command and confirmation, then a check). A share of the balance is
+ * sent once and checked before it is sent again: two commands in a row could
+ * pay it twice.
+ */
+type Payment = { label: string; shares: PayShare[]; amounts: bigint[] | null; index: number; startAt: number; deadline: number;
+  step: "prepare" | "ask" | "balance" | "pay"; next: number; amount: string | null;
+  /** Balance before the current receiver was paid. */ known: bigint; want: bigint; everything: boolean;
+  sent: number; rounds: number; rechecked: boolean; confirmed: boolean; failed: boolean; resumeSpawner: "manual" | "interval" | null };
 type KeepShift = { itemId: string; count: number; at: number };
 type Keep = { requested: number; menu: string | null; opened: number; layout: Set<number> | null; button: string | null;
   nextClick: number; lastClick: number; shifts: Map<number, KeepShift>; settling: number | null };
 const plain = (text: string) => tooltipText(text).trim();
 const teleportSuccess = (text: string) => /^(?:<(?:HugoSMP)>|\[HugoSMP\])?\s*(?:Du wurdest zu deinem Home .+ teleportiert!|[^:]+ hat deine Teleportations-Anfrage angenommen!|Du hast die Teleportations-Anfrage von .+ angenommen!)$/i.test(plain(text));
+
+/** "Du hast Alex $1.200 gezahlt": the server's own word for it, which money coming in at the same time cannot hide. */
+export function isPaymentReceipt(line: string, name: string, amount: bigint): boolean {
+  const text = line.toLowerCase();
+  if (!/^(?:\[hugosmp\]|<hugosmp>)?\s*du hast\b/.test(text) || /\?|bestätig|confirm|nicht|kein/.test(text)) return false;
+  return text.includes(name.toLowerCase()) && (text.match(/\d[\d.]*/g) ?? []).some(digits => digits.replace(/\./g, "") === String(amount));
+}
 
 /** One serialized scheduler for both editions. Deadlines are finite and
  * independent of inventory traffic; transitions always clear stale ownership. */
@@ -194,7 +211,9 @@ export class AutomationBehaviors {
 
   onChat(sender: string | null, message: string): void {
     if (sender && sender.toLowerCase() !== "hugosmp") return;
-    if (this.payment?.step === "balance" && this.payment.amount === null) this.payment.amount = parseBalance(plain(message));
+    const payment = this.payment;
+    if (payment?.step === "balance" && payment.amount === null) payment.amount = parseBalance(plain(message));
+    if (payment?.sent && isPaymentReceipt(plain(message), payment.shares[payment.index].name, payment.want)) payment.confirmed = true;
     if (teleportSuccess(message)) { this.scheduleSneak(); this.nextSneak = 0; }
     if (/^(?:\[HugoSMP\]\s*)?Du kannst dies nicht tun, weil dein Inventar gerade gespeichert oder geladen wird[.!]?$/i.test(plain(message))) {
       this.resetTasks(); this.inventoryBlockedUntil = this.clock() + 2000;
@@ -351,46 +370,98 @@ export class AutomationBehaviors {
 
   // --- Auto Pay --------------------------------------------------------------
 
-  /** Asks for the balance in `delayMs` and pays all of it to `name`. */
-  startPayment(name: string, delayMs = 0): void {
-    if (this.payment) return;
+  /** Asks for the balance in `delayMs` and pays all of it, split between `shares` (together 100 %). */
+  startPayment(shares: PayShare[], delayMs = 0, label = "Auto Pay"): void {
+    if (this.payment) { this.emit({ type: "warning", message: `${label}: another payment is still running; nothing is paid` }); return; }
+    if (!shares.length) return;
     const startAt = this.clock() + Math.max(0, delayMs);
-    this.payment = { name, startAt, deadline: startAt + PAY_START_LIMIT_MS, step: "prepare", next: 0, amount: null, sent: 0, rounds: 0, resumeSpawner: null };
+    this.payment = { label, shares, amounts: null, index: 0, startAt, deadline: startAt + PAY_START_LIMIT_MS, step: "prepare", next: 0, amount: null,
+      known: 0n, want: 0n, everything: false, sent: 0, rounds: 0, rechecked: false, confirmed: false, failed: false, resumeSpawner: null };
   }
 
   /** Everything paused for the payment continues where it left off. */
   private endPayment(payment: Payment, message: string, type: "warning" | "behavior_log" = "warning"): void {
     if (this.payment !== payment) return;
     this.payment = null;
-    this.emit({ type, message: `Auto Pay: ${message}` });
+    this.emit({ type, message: `${payment.label}: ${message}` });
     const now = this.clock();
     this.nextKeepOpen = Math.max(this.readyAt, now + COMMAND_RESUME_MS);
     if (payment.resumeSpawner === "interval") this.nextIntervalAt = now;
     else if (payment.resumeSpawner === "manual") this.enqueue("clean_spawner");
   }
 
+  /** Prepares the next receiver with a share, or ends the run. */
+  private nextReceiver(payment: Payment, balance: bigint): void {
+    const amounts = payment.amounts!;
+    while (payment.index < amounts.length && amounts[payment.index] === 0n) payment.index++;
+    if (payment.index >= amounts.length) {
+      const names = payment.shares.length > 1 ? "all players" : payment.shares[0].name;
+      if (payment.failed) this.endPayment(payment, `not everything could be paid; $${balance} left on this account`);
+      else this.endPayment(payment, `paid to ${names}; $${balance} left on this account`, "behavior_log");
+      return;
+    }
+    // Money that came in meanwhile goes to the last receiver, but never the share of someone who could not be paid.
+    const last = payment.index === amounts.length - 1 && !payment.failed;
+    const want = last ? balance : amounts[payment.index];
+    if (want === 0n) { payment.index++; this.nextReceiver(payment, balance); return; }
+    if (want > balance) { this.endPayment(payment, `only $${balance} is left; ${payment.shares[payment.index].name} is not paid`); return; }
+    Object.assign(payment, { known: balance, want, everything: want === balance, sent: 0, rounds: 1, rechecked: false, confirmed: false, step: "pay" });
+  }
+
+  /** The answer to the /bal after a payment. */
+  private checkReceiver(payment: Payment, balance: bigint, now: number): void {
+    const { name, percent } = payment.shares[payment.index];
+    const limit = payment.want / 2n < PAY_REST_LIMIT ? payment.want / 2n : PAY_REST_LIMIT;
+    if (payment.confirmed || balance <= payment.known - payment.want + limit) {
+      if (payment.shares.length > 1) this.emit({ type: "behavior_log", message: `${payment.label}: $${payment.want} (${percent} %) paid to ${name}` });
+      payment.index++;
+      this.nextReceiver(payment, balance);
+      return;
+    }
+    if (!payment.everything && !payment.rechecked) {
+      payment.rechecked = true;
+      Object.assign(payment, { step: "ask", amount: null, next: now + PAY_RECHECK_MS, deadline: now + PAY_RECHECK_MS + PAY_START_LIMIT_MS });
+      return;
+    }
+    if (payment.rounds >= PAY_MAX_ROUNDS) {
+      const alone = payment.shares.length === 1;
+      if (alone) { this.endPayment(payment, `gave up after ${payment.rounds} attempts; $${balance} is still on this account`); return; }
+      this.emit({ type: "warning", message: `${payment.label}: $${payment.want} could not be paid to ${name} after ${payment.rounds} attempts` });
+      payment.failed = true;
+      payment.index++;
+      this.nextReceiver(payment, balance);
+      return;
+    }
+    payment.rounds++;
+    // The second command of a share is its confirmation, not a new attempt worth a warning.
+    if (payment.everything) this.emit({ type: "warning", message: `${payment.label}: $${balance} is still on this account; trying again (${payment.rounds}/${PAY_MAX_ROUNDS})` });
+    Object.assign(payment, { known: balance, ...(payment.everything ? { want: balance } : {}), sent: 0, rechecked: false, step: "pay" });
+  }
+
   private async tickPayment(payment: Payment, now: number): Promise<void> {
     if (now < payment.next) return;
     if (payment.step === "balance") {
-      const { amount, rounds } = payment;
+      const { amount, amounts } = payment;
       if (amount === null) {
         if (now < payment.deadline) return;
-        this.endPayment(payment, rounds ? "no answer to /bal, so the result could not be checked" : "no answer to /bal; nothing is paid");
+        this.endPayment(payment, amounts ? "no answer to /bal, so the result could not be checked" : "no answer to /bal; nothing is paid");
         return;
       }
-      if (amount === "unreadable") { this.endPayment(payment, `the balance has an unknown format; ${rounds ? "the result could not be checked" : "nothing is paid"}`); return; }
-      if (amount === "0" && !rounds) { this.endPayment(payment, "the balance is 0; nothing to pay", "behavior_log"); return; }
-      if (rounds && Number(amount) <= PAY_REST_LIMIT) { this.endPayment(payment, `paid to ${payment.name}; $${amount} left on this account`, "behavior_log"); return; }
-      if (rounds >= PAY_MAX_ROUNDS) { this.endPayment(payment, `gave up after ${rounds} attempts; $${amount} is still on this account`); return; }
-      if (rounds) this.emit({ type: "warning", message: `Auto Pay: $${amount} is still on this account; trying again (${rounds + 1}/${PAY_MAX_ROUNDS})` });
-      payment.step = "pay"; payment.sent = 0; payment.rounds++;
+      if (amount === "unreadable") { this.endPayment(payment, `the balance has an unknown format; ${amounts ? "the result could not be checked" : "nothing is paid"}`); return; }
+      const balance = BigInt(amount);
+      if (!amounts) {
+        if (!balance) { this.endPayment(payment, "the balance is 0; nothing to pay", "behavior_log"); return; }
+        payment.amounts = splitAmount(balance, payment.shares);
+        this.nextReceiver(payment, balance);
+      } else this.checkReceiver(payment, balance, now);
+      if (this.payment !== payment || now < payment.next) return;
     }
-    if (payment.step === "pay" && payment.sent === 2) {
-      // Both commands are out: ask again whether the money is really gone.
+    if (payment.step === "pay" && payment.sent === (payment.everything ? 2 : 1)) {
+      // The money should be gone: ask again whether it really is.
       payment.step = "ask"; payment.amount = null; payment.deadline = now + PAY_START_LIMIT_MS;
     }
     if (payment.step !== "pay" && now >= payment.deadline) {
-      this.endPayment(payment, "the account was not ready; nothing is paid");
+      this.endPayment(payment, payment.amounts ? "the account was not ready; the payment was stopped" : "the account was not ready; nothing is paid");
       return;
     }
     if (payment.step === "prepare") {
@@ -407,10 +478,10 @@ export class AutomationBehaviors {
     }
     // Paused selling leaves plenty of room; this only guards against a spam kick.
     if (!this.chatBudget.allows(MANUAL_CHAT_LIMIT)) return;
-    const text = payment.step === "ask" ? "/bal" : `/pay ${payment.name} ${payment.amount} confirm`;
+    const text = payment.step === "ask" ? "/bal" : `/pay ${payment.shares[payment.index].name} ${payment.want} confirm`;
     // Set first: the answer can arrive before the send call returns.
     if (payment.step === "ask") { payment.step = "balance"; payment.deadline = now + PAY_BALANCE_TIMEOUT_MS; }
-    else { payment.sent++; payment.next = now + (payment.sent === 2 ? PAY_CHECK_MS : PAY_GAP_MS); }
+    else { payment.sent++; payment.next = now + (payment.everything && payment.sent === 1 ? PAY_GAP_MS : PAY_CHECK_MS); }
     // Typed commands keep their own allowance and go out right after the payment.
     this.commandCredits++;
     try { await this.dispatch(text); }

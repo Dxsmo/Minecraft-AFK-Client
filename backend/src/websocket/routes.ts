@@ -40,7 +40,9 @@ export default async function registerWebsocketRoutes(app: FastifyInstance) {
     const { run, send, subscribe } = connection;
     const publish = batchLiveEvents(socket, connection);
     run(async () => {
-      const history = await getConsoleLogs(accountId);
+      // The page shows the newest lines at once and loads the rest compressed over HTTP.
+      const wanted = Number((req.query as { history?: string }).history);
+      const history = await getConsoleLogs(accountId, wanted >= 1 ? wanted : undefined);
       send({ type: "history", logs: history });
       const status = clientManager.get(accountId)?.getStatus();
       if (status) send({ type: "status", status });

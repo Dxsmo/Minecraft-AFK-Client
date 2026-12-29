@@ -6,6 +6,7 @@ import { useCompactLayout } from "../lib/useCompactLayout";
 import { AccessUsernameInput, type AccessUser } from "./AccessUsernameInput";
 import { AUTO_DETECT_VERSION } from "../lib/minecraftVersions";
 import { MinecraftVersionSelect } from "./MinecraftVersionSelect";
+import { PAY_NAME, PaySplit, type PayReceiver } from "./PaySplit";
 import { SPAWNER_TYPES, getSpawnerType, spawnerItemTexture, type SpawnerAction } from "../lib/spawners";
 
 export function AccountSettingsPanel({
@@ -38,7 +39,7 @@ export function AccountSettingsPanel({
   const [spawnerMode, setSpawnerMode] = useState<"ONCE" | "INTERVAL">(account.spawnerMode === "INTERVAL" ? "INTERVAL" : "ONCE");
   const [spawnerIntervalMinutes, setSpawnerIntervalMinutes] = useState(account.spawnerIntervalMinutes ?? 15);
   const [autoPayEnabled, setAutoPayEnabled] = useState(account.autoPayEnabled ?? false);
-  const [autoPayName, setAutoPayName] = useState(account.autoPayName ?? "");
+  const [receivers, setReceivers] = useState<PayReceiver[]>(() => account.autoPayReceivers?.length ? account.autoPayReceivers : [{ name: "", percent: 100 }]);
   const [autoPayTimes, setAutoPayTimes] = useState<string[]>(account.autoPayTimes ?? ["00:00"]);
   const [paying, setPaying] = useState(false);
   const [payMessage, setPayMessage] = useState<string | null>(null);
@@ -55,6 +56,14 @@ export function AccountSettingsPanel({
   const [versionMessage, setVersionMessage] = useState<string | null>(null);
 
   async function saveSettings() {
+    const named = receivers.map(entry => ({ ...entry, name: entry.name.trim() }));
+    const noReceivers = named.every(entry => !entry.name);
+    if (!noReceivers && !named.every(entry => PAY_NAME.test(entry.name))) {
+      setActiveCat("autopay"); setMessage(null); setError("Auto Pay: every player needs a valid Minecraft name."); return;
+    }
+    if (new Set(named.map(entry => entry.name.toLowerCase())).size < named.length && !noReceivers) {
+      setActiveCat("autopay"); setMessage(null); setError("Auto Pay: every player may appear only once."); return;
+    }
     // Stored the same way by the server.
     const payTimes = [...new Set(autoPayTimes)].sort();
     setAutoPayTimes(payTimes);
@@ -78,7 +87,7 @@ export function AccountSettingsPanel({
         spawnerMode,
         spawnerIntervalMinutes,
         autoPayEnabled,
-        autoPayName: autoPayName.trim(),
+        autoPayReceivers: noReceivers ? [] : named,
         autoPayTimes: payTimes,
       });
       if (canManageAccess) {
@@ -93,9 +102,9 @@ export function AccountSettingsPanel({
     }
   }
 
-  /** Uses the saved name, never one that is still being typed. */
+  /** Uses the saved receivers, never ones that are still being edited. */
   async function payNow() {
-    if (!confirm(`Pay the whole balance of ${account.displayName || account.name} to ${account.autoPayName} now?`)) return;
+    if (!confirm(`Pay the whole balance of ${account.displayName || account.name} now?\n\n${(account.autoPayReceivers ?? []).map(entry => `${entry.name}  ${entry.percent} %`).join("\n")}`)) return;
     setPaying(true);
     setPayMessage(null);
     try {
@@ -137,7 +146,7 @@ export function AccountSettingsPanel({
     });
   }
 
-  const payNameValid = PAY_NAME.test(autoPayName.trim());
+  const payNameValid = receivers.every(entry => PAY_NAME.test(entry.name.trim()));
   const categories: { id: string; label: string; icon: CatIcon; meta?: string; on?: boolean }[] = [
     { id: "general", label: "General", icon: "user", meta: displayName.trim() || account.name },
     { id: "connection", label: "Connection", icon: "server", meta: `${serverHost}:${serverPort}` },
@@ -148,7 +157,7 @@ export function AccountSettingsPanel({
       on: crouchEnabled,
     },
     { id: "autosell", label: "Auto-sell", icon: "tag", on: autoSellEnabled },
-    { id: "autopay", label: "Auto Pay", icon: "coin", on: autoPayEnabled && payNameValid, meta: autoPayEnabled ? (payNameValid ? `${autoPayTimes.length > 1 ? `${autoPayTimes.length} times` : autoPayTimes[0]} to ${autoPayName.trim()}` : "Name missing") : "off" },
+    { id: "autopay", label: "Auto Pay", icon: "coin", on: autoPayEnabled && payNameValid, meta: autoPayEnabled ? (payNameValid ? receivers.length > 1 ? `${receivers.length} players` : `${autoPayTimes.length > 1 ? `${autoPayTimes.length} times` : autoPayTimes[0]} to ${receivers[0].name.trim()}` : "Name missing") : "off" },
     { id: "autobutton", label: "Auto button", icon: "activity", on: autoButton !== "OFF" },
     {
       id: "spawner",
@@ -342,37 +351,17 @@ export function AccountSettingsPanel({
               <>
                 <Toggle
                   label="Enable Auto Pay"
-                  description="Sends all the money of this account to a player, every day at the times you choose."
+                  description="Sends all the money of this account, every day at the times you choose."
                   checked={autoPayEnabled}
                   onChange={setAutoPayEnabled}
                 />
-                <div>
-                  <label className="label" htmlFor="auto-pay-name">Minecraft name of the receiver</label>
-                  <input
-                    id="auto-pay-name"
-                    value={autoPayName}
-                    onChange={(e) => setAutoPayName(e.target.value)}
-                    placeholder="e.g. Desmo or .BedrockName"
-                    maxLength={32}
-                    autoComplete="off"
-                    autoCapitalize="off"
-                    spellCheck={false}
-                    className="input"
-                  />
-                  {autoPayName.trim() !== "" && !payNameValid ? (
-                    <p className="mt-1 text-xs" style={{ color: "var(--danger)" }}>Only letters, numbers, _ and - (Bedrock names start with a dot), no spaces.</p>
-                  ) : autoPayEnabled && !payNameValid ? (
-                    <p className="mt-1 text-xs" style={{ color: "var(--text-subtle)" }}>Nothing is paid without a name.</p>
-                  ) : null}
-                </div>
+                <PaySplit receivers={receivers} onChange={setReceivers} />
                 <PayTimes times={autoPayTimes} onChange={setAutoPayTimes} />
                 <div className="flex flex-wrap items-center gap-3">
-                  <button type="button" className="btn btn-secondary btn-sm" disabled={!account.autoPayName || paying} onClick={() => void payNow()}>
+                  <button type="button" className="btn btn-secondary btn-sm" disabled={!account.autoPayReceivers?.length || paying} onClick={() => void payNow()}>
                     {paying ? "Starting…" : "Pay now"}
                   </button>
-                  <span className="text-xs" role="status" style={{ color: "var(--text-subtle)" }}>
-                    {payMessage ?? (account.autoPayName ? `Pays everything to ${account.autoPayName} right away.` : "Save a name first to pay right away.")}
-                  </span>
+                  {payMessage && <span className="text-xs" role="status" style={{ color: "var(--text-subtle)" }}>{payMessage}</span>}
                 </div>
               </>
             )}
@@ -626,8 +615,6 @@ function CatGlyph({ name }: { name: CatIcon }) {
 }
 
 /** A label + control row, with an optional hint line below. */
-/** Java names plus Bedrock prefixes such as "."; the same rule as the backend. */
-const PAY_NAME = /^[A-Za-z0-9_.*-]{1,32}$/;
 const SPAWNER_INTERVAL_MAX_MINUTES = 24 * 60;
 const clampMinutes = (value: number) => Math.min(SPAWNER_INTERVAL_MAX_MINUTES, Math.max(1, Math.round(Number.isFinite(value) ? value : 15)));
 /** "15 min", "2 h", "2 h 30 min". */

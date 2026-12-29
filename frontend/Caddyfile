@@ -45,7 +45,17 @@ handle /ws/* {
 }
 
 # Vite filenames include a content hash, so repeat visits can reuse assets.
-header /assets/* Cache-Control "public, max-age=31536000, immutable"
+# A missing file (an older version of the website) is an honest 404: answering
+# it with index.html would leave an open page empty and cache that for a year.
+handle /assets/* {
+	root * /srv
+	@exists file
+	header @exists Cache-Control "public, max-age=31536000, immutable"
+	file_server
+}
+# Pictures without a hash in their name.
+@pictures path /welcome/* /updates/* *.webp *.svg
+header @pictures Cache-Control "public, max-age=86400"
 # Revalidate HTML so a deploy never pins the browser to an old entrypoint.
 
 # Everything else is the React SPA static build, with client-side routing

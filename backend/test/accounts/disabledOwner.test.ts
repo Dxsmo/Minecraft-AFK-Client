@@ -33,7 +33,7 @@ it("stops the accounts of a user who is disabled and lets nobody start them unti
 
   // Paying by hand needs a saved name and an account that is online.
   expect((await send("POST", `/api/minecraft/accounts/${account.id}/auto-pay`)).json().error).toContain("Minecraft name");
-  clientManager.register(await prisma.minecraftAccount.update({ where: { id: account.id }, data: { autoPayName: "Desmo" } }));
+  clientManager.register(await prisma.minecraftAccount.update({ where: { id: account.id }, data: { autoPayReceivers: '[{"name":"Desmo","percent":100}]' } }));
   expect((await send("POST", `/api/minecraft/accounts/${account.id}/auto-pay`)).json().error).toContain("online");
   clientManager.unregister(account.id);
 });

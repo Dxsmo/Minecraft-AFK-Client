@@ -45,6 +45,18 @@ async function fixture(version = "1.16.5") {
 }
 
 describe("Mineflayer local TCP integration", () => {
+  it.each(["1.16.5", "26.1"])("reports the death of the account on %s and joins again after the respawn", async version => {
+    const f = await fixture(version), peer = f.peers[0];
+    peer.write("update_health", { health: 20, food: 20, foodSaturation: 5 });
+    const respawned = once(peer, "client_command");
+    if (version === "26.1") peer.write("death_combat_event", { playerId: peer.id, message: { type: "string", value: "LocalTest fell out of the world" } });
+    peer.write("update_health", { health: 0, food: 20, foodSaturation: 0 });
+    await respawned;
+    await vi.waitFor(() => expect(f.events.filter(event => event.type === "death").length).toBeGreaterThan(0));
+    if (version === "26.1") expect(f.events).toContainEqual({ type: "death", reason: "LocalTest fell out of the world" });
+    expect(f.events).toContainEqual({ type: "death" });
+  }, 10_000);
+
   it.each(["1.16.5", "26.1"])("forwards complete gradient-prefixed sale payouts on %s", async version => {
     const f = await fixture(version);
     const payout = "+$3.697,50 (Basis: $2.175, Bonus: +$1.522,50 durch 1.7x)";

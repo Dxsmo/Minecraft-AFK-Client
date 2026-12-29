@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { HomesCollector } from "./homes.js";
+import { DeathWatcher } from "./deaths.js";
 import { EventEmitter } from "node:events";
 import { isSlashCommand, isBlockedAfkCommand, AFK_BLOCK_MESSAGE } from "./slashCommands.js";
 import { parseSellEarning } from "./sellEarnings.js";
@@ -22,7 +23,7 @@ import { accountLogger } from "../logging/logger.js";
 import { config as appConfig } from "../config/config.js";
 import type { Logger } from "pino";
 import { terminateSubprocess } from "../utils/terminateSubprocess.js";
-import { isPayName } from "./autoPay.js";
+import type { PayShare } from "./autoPay.js";
 import { ReconnectPolicy } from "./reconnectPolicy.js";
 
 const MANUAL_RESTART_DELAY_MS = 5_000;
@@ -101,11 +102,13 @@ export class MinecraftClient extends EventEmitter {
   private pendingPeriodicCrouchCheck = false;
   /** Homes from the last "/homes" answer, shown as quick buttons on the website. */
   private homes: string[];
-  private readonly homesCollector = new HomesCollector(homes => this.setHomes(homes));
+  private readonly homesCollector = new HomesCollector(homes => this.onHomes(homes));
   private homesFlushTimer: NodeJS.Timeout | null = null;
   private homesQueryTimer: NodeJS.Timeout | null = null;
-  private homesRefreshTimer: NodeJS.Timeout | null = null;
   private homesQueriedGeneration = -1;
+  /** The current connection got a list with homes; until then every world change asks once more. */
+  private homesAnswered = false;
+  private readonly deaths = new DeathWatcher(message => this.emit("death", { minecraftAccountId: this.config.id, message }));
 
   constructor(private config: ClientRuntimeConfig) {
     super();
@@ -119,6 +122,7 @@ export class MinecraftClient extends EventEmitter {
     this.restartCrouchTimer = null;
     if (this.homesFlushTimer) clearTimeout(this.homesFlushTimer);
     this.homesFlushTimer = null;
+    this.deaths.dispose();
     this.disconnect();
   }
 
@@ -171,28 +175,38 @@ export class MinecraftClient extends EventEmitter {
     this.emitStatus();
   }
 
-  /** Every connection asks for "/homes" once, 5 seconds after joining. */
+  private onHomes(homes: string[]): void {
+    // An empty answer can come from a lobby the account only passes through.
+    this.homesAnswered = homes.length > 0;
+    if (this.homesQueryTimer) clearTimeout(this.homesQueryTimer);
+    this.homesQueryTimer = null;
+    this.setHomes(homes);
+  }
+
+  /** Every connection asks for "/homes" 5 seconds after joining, and again as long as the server does not answer. */
   private scheduleHomesQuery(): void {
+    if (this.homesQueriedGeneration === this.connectionGeneration && this.homesAnswered) return;
+    this.homesQueriedGeneration = this.connectionGeneration;
+    this.homesAnswered = false;
+    this.queryHomes([5000, 15_000, 30_000, 60_000]);
+  }
+
+  /** After /sethome or /delhome the list is asked for again once the server answered. */
+  private refreshHomesSoon(): void { this.queryHomes([1500, 10_000]); }
+
+  /** The next question replaces an earlier one that is still waiting. */
+  private queryHomes([delay, ...retries]: number[], first = true): void {
     const generation = this.connectionGeneration;
-    if (this.homesQueriedGeneration === generation) return;
-    this.homesQueriedGeneration = generation;
     if (this.homesQueryTimer) clearTimeout(this.homesQueryTimer);
     this.homesQueryTimer = setTimeout(() => {
       this.homesQueryTimer = null;
       if (generation !== this.connectionGeneration || this.status !== "ONLINE") return;
-      if (this.sendToBot({ type: "query_homes" })) { this.homesCollector.expect(10_000); this.emitConsole("SYSTEM", "Homes werden abgefragt: /homes"); }
-    }, 5000);
-  }
-
-  /** After /sethome or /delhome the list is asked for again once the server answered. */
-  private refreshHomesSoon(): void {
-    const generation = this.connectionGeneration;
-    if (this.homesRefreshTimer) clearTimeout(this.homesRefreshTimer);
-    this.homesRefreshTimer = setTimeout(() => {
-      this.homesRefreshTimer = null;
-      if (generation !== this.connectionGeneration || this.status !== "ONLINE") return;
-      if (this.sendToBot({ type: "query_homes" })) { this.homesCollector.expect(10_000); this.emitConsole("SYSTEM", "Homes werden aktualisiert: /homes"); }
-    }, 1500);
+      if (this.sendToBot({ type: "query_homes" })) {
+        this.homesCollector.expect(15_000);
+        if (first) this.emitConsole("SYSTEM", "Loading homes: /homes");
+      }
+      if (retries.length) this.queryHomes(retries, false);
+    }, delay);
   }
 
   connect(): void {
@@ -293,10 +307,16 @@ export class MinecraftClient extends EventEmitter {
   /** The same run right now, whether or not the daily payment is switched on. */
   payNow(): "OK" | "OFFLINE" | "NO_NAME" { return this.pay(0); }
 
+  /** The PAY quick button: the whole balance to one player, once. */
+  payTo(name: string): "OK" | "OFFLINE" { return this.sendPayment([{ name, percent: 100 }], 0, "Pay"); }
+
   private pay(delayMs: number): "OK" | "OFFLINE" | "NO_NAME" {
-    const name = this.config.autoPayName?.trim() ?? "";
-    if (!isPayName(name)) return "NO_NAME";
-    return this.status === "ONLINE" && this.sendToBot({ type: "auto_pay", name, delay_ms: delayMs }) ? "OK" : "OFFLINE";
+    const shares = this.config.autoPayReceivers ?? [];
+    return shares.length ? this.sendPayment(shares, delayMs, "Auto Pay") : "NO_NAME";
+  }
+
+  private sendPayment(shares: PayShare[], delayMs: number, label: string): "OK" | "OFFLINE" {
+    return this.status === "ONLINE" && this.sendToBot({ type: "auto_pay", shares, delay_ms: delayMs, label }) ? "OK" : "OFFLINE";
   }
 
   private attemptConnect(reconnecting = false): void {
@@ -460,7 +480,7 @@ export class MinecraftClient extends EventEmitter {
           expires_in: number;
         };
         this.clearHangTimer();
-        this.hangTimer = setTimeout(() => this.handleConnectionFailure("Microsoft-Anmeldung abgelaufen"), Math.min(expires_in, 900) * 1000 + 15_000);
+        this.hangTimer = setTimeout(() => this.handleConnectionFailure("The Microsoft sign-in has expired"), Math.min(expires_in, 900) * 1000 + 15_000);
         this.msaSignIn = {
           verificationUri: verification_uri,
           userCode: user_code,
@@ -515,6 +535,7 @@ export class MinecraftClient extends EventEmitter {
         // HugoSMP sends its own announcements through the named chat channel.
         const fromServer = !sender || stripMinecraftFormatting(sender).toLowerCase() === "hugosmp";
         if (fromServer) {
+          this.deaths.line(clean);
           this.homesCollector.line(clean);
           if (this.homesCollector.collecting) {
             if (this.homesFlushTimer) clearTimeout(this.homesFlushTimer);
@@ -543,6 +564,10 @@ export class MinecraftClient extends EventEmitter {
         }
         break;
       }
+
+      case "death":
+        this.deaths.died(typeof event.reason === "string" ? stripMinecraftFormatting(event.reason) : undefined);
+        break;
 
       case "behavior_log":
         this.emitConsole("SYSTEM", String((event as { message: string }).message));
@@ -644,8 +669,6 @@ export class MinecraftClient extends EventEmitter {
     this.connectionGeneration++;
     if (this.homesQueryTimer) clearTimeout(this.homesQueryTimer);
     this.homesQueryTimer = null;
-    if (this.homesRefreshTimer) clearTimeout(this.homesRefreshTimer);
-    this.homesRefreshTimer = null;
     this.clearOnlineWatchdog();
     const child = this.subprocess;
     this.subprocess = null;

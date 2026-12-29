@@ -97,6 +97,13 @@ export function DashboardPage() {
     void load();
     void refreshProfile();
   }, [load, refreshProfile]);
+  // Nothing to show yet: go on trying instead of waiting for a reload by hand.
+  const failed = (!!error && !accounts) || (!!profile.error && !preferences);
+  useEffect(() => {
+    if (!failed) return;
+    const timer = setInterval(() => { if (!document.hidden) { void load(); void refreshProfile(); } }, 5000);
+    return () => clearInterval(timer);
+  }, [failed, load, refreshProfile]);
 
   const orderedAccounts = useMemo(() => {
     const ranks = new Map((preferences?.accountOrder ?? []).map((id, index) => [id, index]));

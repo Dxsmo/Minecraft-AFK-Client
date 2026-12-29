@@ -12,5 +12,5 @@ export function isTrustedOrigin(origin: unknown): boolean {
 }
 
 export function isWebsiteSocketPath(path: string): boolean {
-  return path === "/ws/dashboard" || path.startsWith("/ws/accounts/");
+  return path === "/ws/dashboard" || path === "/ws/deaths" || path.startsWith("/ws/accounts/");
 }

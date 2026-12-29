@@ -11,6 +11,8 @@
 //! The Node backend owns the reconnect policy: this process simply exits when
 //! the connection ends or fails, and Node respawns it.
 
+import type { PayShare } from "../minecraft/autoPay.js";
+
 /** The first line sent on stdin when the process starts. */
 export interface Config {
   host: string;
@@ -67,8 +69,8 @@ export type Command =
   | ({ type: "configure" } & BehaviorConfig)
   | { type: "clean_spawner" }
   | { type: "read_sell_multipliers" }
-  /** /bal, then "/pay <name> <whole balance> confirm" twice; the first command goes out after delay_ms. */
-  | { type: "auto_pay"; name: string; delay_ms: number }
+  /** /bal, then "/pay <name> <share of the balance> confirm" for everyone; the first command goes out after delay_ms. */
+  | { type: "auto_pay"; shares: PayShare[]; delay_ms: number; label: string }
   /** Sends "/homes" without closing open menus (e.g. a 24/7 spawner GUI). */
   | { type: "query_homes" }
   | { type: "check_crouch" }
@@ -82,6 +84,8 @@ export type OutEvent =
   | { type: "login" }
   | { type: "spawn" }
   | { type: "chat"; sender: string | null; message: string }
+  /** The account died; `reason` is the game's own text, if there is one. */
+  | { type: "death"; reason?: string }
   | { type: "disconnect"; reason: string | null }
   | { type: "connection_failed"; error: string }
   | { type: "warning"; message: string }

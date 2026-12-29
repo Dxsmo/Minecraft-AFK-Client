@@ -22,6 +22,7 @@ import { selectBedrockVersion, type BedrockVersionSelection } from "./version.js
 import { discoverBedrockServer } from "./discovery.js";
 import { BedrockPacketRecovery, installBedrockFrameValidation, installBedrockInflate, installBedrockPacketFilter, installTolerantItems, type BedrockDecodeClient } from "./packetRecovery.js";
 import { PacketTrace } from "./packetTrace.js";
+import { BedrockLife } from "./life.js";
 import { installBedrockNetworkNbtArrays } from "./networkNbt.js";
 
 process.umask(0o077);
@@ -327,6 +328,12 @@ async function main(): Promise<void> {
     if (sneaking !== null) behavior.onSneakStatus(sneaking);
   });
 
+  // --- Death ---
+  const life = new BedrockLife(reason => emit({ type: "death", ...(reason ? { reason } : {}) }),
+    () => (client as unknown as { queue(name: string, params: object): void }).queue("respawn", { position: { x: 0, y: 0, z: 0 }, state: 2, runtime_entity_id: localRuntimeEntityId ?? 0n }));
+  for (const name of BedrockLife.PACKETS) c.on(name, packet => life.onPacket(name, packet, localRuntimeEntityId));
+  c.on("close", () => life.dispose());
+
   // --- Chat ---
   c.on("text", (packet: unknown) => {
     try {
@@ -365,7 +372,7 @@ function handleCommand(
       behavior.enqueueCleanSpawner();
       break;
     case "auto_pay":
-      behavior.startPayment(cmd.name, cmd.delay_ms);
+      behavior.startPayment(cmd.shares, cmd.delay_ms, cmd.label);
       break;
     case "read_sell_multipliers":
       behavior.enqueueSellMultipliers();

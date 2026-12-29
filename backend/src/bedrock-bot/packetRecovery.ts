@@ -133,8 +133,11 @@ const usedPackets = new Set([
   "add_entity", "add_player", "move_entity", "move_entity_delta", "remove_entity", "set_entity_data", "text", "level_event",
 ]);
 
+/** Read to notice the bot's own death, but not essential: a failure to decode one is only skipped. */
+const optionalPackets = new Set(["update_attributes", "set_health", "death_info"]);
+
 /** Of these only the entry about the bot itself is read. */
-const ownEntityPackets = new Set(["set_entity_data", "mob_equipment"]);
+const ownEntityPackets = new Set(["set_entity_data", "mob_equipment", "update_attributes"]);
 
 /**
  * Drops packets the bot never reads before they are decoded. Sounds, particles
@@ -153,7 +156,7 @@ export function installBedrockPacketFilter(
     try {
       const header = unsignedVarint(packet, 0);
       name = names[header.value & 0x3ff];
-      if (!name || !usedPackets.has(name)) { onSkipped(name ?? "unknown"); return; }
+      if (!name || (!usedPackets.has(name) && !optionalPackets.has(name))) { onSkipped(name ?? "unknown"); return; }
       const own = localEntityId();
       if (own !== null && ownEntityPackets.has(name) && unsignedVarint64(packet, header.size) !== own) { onSkipped(name); return; }
     } catch { /* Malformed packets keep their normal error handling. */ }

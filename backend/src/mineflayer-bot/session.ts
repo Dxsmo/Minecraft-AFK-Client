@@ -10,7 +10,11 @@ import { microsoftClientOptions } from "../minecraft/microsoftClient.js";
 import { onPositionChange } from "./positionChanges.js";
 import { cacheVersionData, installFastSplitter, installPacketFilter, startEntitySweep } from "./packetFilter.js";
 import { chatText } from "./chatText.js";
+import chatFactory from "prismarine-chat";
 import { startConnectionWatch } from "./connectionWatch.js";
+
+// The library exports the function itself, unlike its type declarations say.
+const readChat = chatFactory as unknown as (registry: Bot["registry"]) => { fromNotch(message: unknown): { json?: unknown; toString(): string } };
 
 export interface MineflayerSession { bot: Bot; command(command: Command): void; stop(): void }
 
@@ -94,7 +98,7 @@ export function startMineflayer(config: Config, emit: BotOutput, ended: (code: n
           case "check_crouch": behaviors.checkSneak(); break;
           case "chat": behaviors.enqueue("chat", cmd.text); break;
           case "clean_spawner": case "read_sell_multipliers": behaviors.enqueue(cmd.type); break;
-          case "auto_pay": behaviors.startPayment(cmd.name, cmd.delay_ms); break;
+          case "auto_pay": behaviors.startPayment(cmd.shares, cmd.delay_ms, cmd.label); break;
           case "query_homes": behaviors.enqueueQuiet("/homes"); break;
         }
       }
@@ -138,7 +142,14 @@ export function startMineflayer(config: Config, emit: BotOutput, ended: (code: n
       worldReady();
     }
   });
-  bot.on("death", () => { spawned = false; behaviors.joining(); });
+  bot.on("death", () => { spawned = false; behaviors.joining(); emit({ type: "death" }); });
+  // The game's own death message, for servers that write none into the chat.
+  (bot._client as unknown as NodeJS.EventEmitter).on("death_combat_event", (packet: { playerId?: number; message?: unknown }) => {
+    if (packet.playerId !== bot.entity?.id) return;
+    let reason = "";
+    try { reason = chatText(readChat(bot.registry).fromNotch(packet.message)); } catch { /* The death counts without it. */ }
+    emit({ type: "death", ...(reason ? { reason } : {}) });
+  });
   bot.on("message", (message, _position, sender?: string) => {
     const text = chatText(message);
     const name = sender ? bot.players?.[sender]?.username ?? sender : null;

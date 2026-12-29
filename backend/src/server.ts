@@ -10,6 +10,7 @@ import { disconnectDatabase } from "./database/prisma.js";
 import { pruneOldEarnings, purgeStoredPasswords } from "./accounts/service.js";
 import { loadBannedIps } from "./security/ipBans.js";
 import { importSessionLogins, pruneLoginEvents } from "./security/loginEvents.js";
+import { pruneOldDeaths } from "./deaths/service.js";
 import { flushConsoleLogs } from "./logging/consoleLogService.js";
 import { flushSellEarnings } from "./minecraft/earningPersistence.js";
 import { initializeDatabase } from "./database/prisma.js";
@@ -30,6 +31,7 @@ async function main() {
   // product requirement), rather than resuming previously-valid sessions.
   await clearAllSessions();
   await pruneOldEarnings();
+  await pruneOldDeaths();
   await pruneLoginEvents();
   await loadBannedIps();
   await clientManager.loadAll();
@@ -42,6 +44,7 @@ async function main() {
 
   const pruneInterval = setInterval(() => {
     pruneOldEarnings().catch((err) => logger.error({ err }, "Failed to prune old earnings"));
+    pruneOldDeaths().catch((err) => logger.error({ err }, "Failed to prune old deaths"));
     pruneLoginEvents().catch((err) => logger.error({ err }, "Failed to prune login events"));
     pruneExpiredSessions().catch((err) => logger.error({ err }, "Failed to prune sessions"));
   }, SESSION_PRUNE_INTERVAL_MS);

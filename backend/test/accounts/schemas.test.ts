@@ -56,9 +56,21 @@ it("accepts only /sell as an automatic command, including configuration from sta
 });
 
 it("accepts Java and Bedrock names for Auto Pay and nothing that could change the command", () => {
-  for (const autoPayName of ["", "Desmo", ".BuOG7527", " Desmo "]) expect(updateAccountSchema.safeParse({ autoPayEnabled: true, autoPayName }).success).toBe(true);
+  const receivers = (...shares: Array<[string, number]>) => ({ autoPayReceivers: shares.map(([name, percent]) => ({ name, percent })) });
+  expect(updateAccountSchema.parse(receivers([" Desmo ", 70], [".BuOG7527", 30])).autoPayReceivers).toBe('[{"name":"Desmo","percent":70},{"name":".BuOG7527","percent":30}]');
+  expect(updateAccountSchema.parse(receivers()).autoPayReceivers).toBe("[]");
   expect(updateAccountSchema.parse({ autoPayTimes: ["12:30", "00:00", "12:30"] }).autoPayTimes).toBe("00:00,12:30");
   expect(updateAccountSchema.parse({}).autoPayTimes).toBeUndefined();
   for (const autoPayTimes of [[], ["24:00"], ["7:00"], ["12:60"], "00:00", Array(13).fill("00:00")]) expect(updateAccountSchema.safeParse({ autoPayTimes }).success).toBe(false);
-  for (const autoPayName of ["Desmo 1", "/op me", "a\nb", "x".repeat(33)]) expect(updateAccountSchema.safeParse({ autoPayName }).success).toBe(false);
+  for (const shares of [[["Desmo", 99]], [["Desmo", 60], ["Alex", 50]], [["Desmo", 50], ["desmo", 50]], [["", 100]], [["Desmo 1", 100]], [["/op me", 100]], [["a\nb", 100]],
+    [["Desmo", 0], ["Alex", 100]], [["Desmo", 49.5], ["Alex", 50.5]], Array.from({ length: 9 }, (_, i) => [`P${i}`, i ? 11 : 12])] as Array<Array<[string, number]>>) {
+    expect(updateAccountSchema.safeParse(receivers(...shares)).success).toBe(false);
+  }
+});
+
+it("accepts account names with dots, spaces and special characters, but nothing invisible", () => {
+  const create = (name: string) => createAccountSchema.safeParse({ name, serverHost: "hugosmp.net", credentialsSecret: "bot@example.com" });
+  for (const name of [".Mogli", "Mogli & Söhne #1", "-", "★ Farm ★", "a".repeat(32)]) expect(create(name).success, name).toBe(true);
+  expect(create("  .Mogli  ").data?.name).toBe(".Mogli");
+  for (const name of ["", "   ", "a\nb", "a\u200bb", "a\u202eb", "a".repeat(33)]) expect(create(name).success, JSON.stringify(name)).toBe(false);
 });

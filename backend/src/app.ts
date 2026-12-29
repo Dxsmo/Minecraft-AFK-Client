@@ -16,8 +16,9 @@ import securityRoutes from "./security/routes.js";
 import { isIpBanned } from "./security/ipBans.js";
 import { ipNetwork } from "./security/ipAddress.js";
 import registerWebsocketRoutes from "./websocket/routes.js";
-import { getItemTexture } from "./assets/itemTextures.js";
+import { getHeartTexture, getItemTexture } from "./assets/itemTextures.js";
 import { getAccountItem } from "./assets/accountItems.js";
+import deathRoutes from "./deaths/routes.js";
 import notesRoutes from "./notes/routes.js";
 import { isTrustedOrigin, isWebsiteSocketPath } from "./security/origins.js";
 import profileRoutes from "./profile/routes.js";
@@ -112,6 +113,7 @@ export async function buildApp() {
   await app.register(usersRoutes);
   await app.register(accountsRoutes);
   await app.register(notesRoutes);
+  await app.register(deathRoutes);
   await app.register(systemRoutes);
   await app.register(auditLogRoutes);
   await app.register(securityRoutes);
@@ -141,6 +143,13 @@ export async function buildApp() {
       .header("Content-Type", "image/png")
       .header("Cache-Control", "public, max-age=604800, immutable")
       .send(buf);
+  });
+
+  // The game's own hearts, for the death notifications.
+  app.get("/api/assets/heart/:name", { config: { rateLimit: false } }, async (req, reply) => {
+    const buf = await getHeartTexture((req.params as { name: string }).name);
+    if (!buf) return reply.code(404).send();
+    return reply.type("image/png").header("Cache-Control", "public, max-age=604800, immutable").send(buf);
   });
 
   return app;

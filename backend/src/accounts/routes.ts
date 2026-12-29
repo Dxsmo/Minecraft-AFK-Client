@@ -5,7 +5,8 @@ import {
   assignUsersSchema,
   reorderAccountsSchema,
   commandSchema,
-  tpaNamesSchema,
+  payToSchema,
+  quickNamesSchema,
 } from "./schemas.js";
 import * as accountsService from "./service.js";
 import { executeCommand } from "../commands/service.js";
@@ -331,27 +332,29 @@ export default async function accountsRoutes(app: FastifyInstance) {
     return reply.send({ ok: true });
   });
 
-  app.put("/api/minecraft/accounts/:id/tpa-names", { preHandler: app.requireCsrf }, async (req, reply) => {
-    const { id } = req.params as { id: string };
-    const body = parseOrReject(tpaNamesSchema, req.body, reply);
-    if (!body) return;
-    if (!(await accountsService.canAccessAccount(req.session!, id))) {
-      reply.code(404).send({ error: "Account not found" });
-      return;
-    }
-    const names = await accountsService.setTpaNames(id, body.names).catch(() => null);
-    if (!names) {
-      reply.code(404).send({ error: "Account not found" });
-      return;
-    }
-    await recordAuditLog({
-      userId: req.session!.user.id,
-      action: "ACCOUNT_TPA_NAMES",
-      targetType: "MinecraftAccount",
-      targetId: id,
-      details: { names },
+  for (const [path, list, action] of [["tpa-names", "tpaNames", "ACCOUNT_TPA_NAMES"], ["pay-names", "payNames", "ACCOUNT_PAY_NAMES"]] as const) {
+    app.put(`/api/minecraft/accounts/:id/${path}`, { preHandler: app.requireCsrf }, async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const body = parseOrReject(quickNamesSchema, req.body, reply);
+      if (!body) return;
+      if (!(await accountsService.canAccessAccount(req.session!, id))) return reply.code(404).send({ error: "Account not found" });
+      const names = await accountsService.setQuickNames(id, list, body.names).catch(() => null);
+      if (!names) return reply.code(404).send({ error: "Account not found" });
+      await recordAuditLog({ userId: req.session!.user.id, action, targetType: "MinecraftAccount", targetId: id, details: { names } });
+      return reply.send({ names });
     });
-    reply.send({ names });
+  }
+
+  /** The PAY quick button: the whole balance to one saved player, once. */
+  app.post("/api/minecraft/accounts/:id/pay", { preHandler: app.requireCsrf }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = parseOrReject(payToSchema, req.body, reply);
+    if (!body) return;
+    if (!(await accountsService.canAccessAccount(req.session!, id))) return reply.code(404).send({ error: "Account not found" });
+    if (!(await accountsService.hasPayName(id, body.name))) return reply.code(409).send({ error: "Save this name first" });
+    if (clientManager.get(id)?.payTo(body.name) !== "OK") return reply.code(409).send({ error: "The account must be online to pay" });
+    await recordAuditLog({ userId: req.session!.user.id, action: "ACCOUNT_PAY", targetType: "MinecraftAccount", targetId: id, details: { name: body.name } });
+    return reply.send({ ok: true });
   });
 
   app.post("/api/minecraft/accounts/:id/command", { preHandler: app.requireCsrf }, async (req, reply) => {

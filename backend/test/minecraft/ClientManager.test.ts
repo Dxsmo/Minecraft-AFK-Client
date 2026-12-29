@@ -13,7 +13,7 @@ function account(id: string, edition: "JAVA" | "BEDROCK" = "JAVA"): MinecraftAcc
     id, name: id, serverHost: "localhost", serverPort: 25565, minecraftVersion: "",
     edition, authType: "OFFLINE", credentialsSecret: null, credentialsPassword: null,
     crouchEnabled: true, autoReconnect: true, autoSellEnabled: false,
-    autoSellIntervalSeconds: 60, autoSellCommand: "/sell", spawnerType: "", spawnerActions: "{}", autoPayTimes: "00:00",
+    autoSellIntervalSeconds: 60, autoSellCommand: "/sell", spawnerType: "", spawnerActions: "{}", autoPayTimes: "00:00", autoPayReceivers: "[]",
   } as MinecraftAccount;
 }
 

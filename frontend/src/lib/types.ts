@@ -103,9 +103,11 @@ export interface MinecraftAccount {
   /** "ONCE": manual via the Clean-spawner button; "INTERVAL": also every spawnerIntervalMinutes. */
   spawnerMode: "ONCE" | "INTERVAL";
   spawnerIntervalMinutes: number;
-  /** Pays the whole balance to `autoPayName` every day at each of `autoPayTimes` ("HH:MM", German time). */
+  /** Players with a PAY quick button. */
+  payNames: string[];
+  /** Splits the whole balance between `autoPayReceivers` (percent, together 100) every day at each of `autoPayTimes` ("HH:MM", German time). */
   autoPayEnabled: boolean;
-  autoPayName: string;
+  autoPayReceivers: { name: string; percent: number }[];
   autoPayTimes: string[];
   /** Homes from the last "/homes" answer (quick buttons). */
   homes: string[];

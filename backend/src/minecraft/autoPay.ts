@@ -9,6 +9,37 @@ const ZONE = "Europe/Berlin";
 
 export const isPayName = (name: string): boolean => TPA_NAME.test(name);
 
+/** One receiver and its share of the balance, in whole percent. */
+export type PayShare = { name: string; percent: number };
+export const MAX_PAY_SHARES = 8;
+
+/** Complete and payable: valid, different names whose shares are 100 % together. */
+export function arePayShares(shares: PayShare[]): boolean {
+  return shares.length > 0 && shares.length <= MAX_PAY_SHARES
+    && shares.every(({ name, percent }) => isPayName(name) && Number.isInteger(percent) && percent >= 1 && percent <= 100)
+    && new Set(shares.map(({ name }) => name.toLowerCase())).size === shares.length
+    && shares.reduce((sum, { percent }) => sum + percent, 0) === 100;
+}
+
+/** The stored receivers of an account; anything incomplete counts as "none", so nobody gets a wrong share. */
+export function parsePayShares(raw: string): PayShare[] {
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!Array.isArray(value)) return [];
+    const shares = value.map(entry => ({ name: String(entry?.name ?? ""), percent: Number(entry?.percent) }));
+    return arePayShares(shares) ? shares : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Splits whole dollars by percent. The last receiver also gets what rounding leaves. */
+export function splitAmount(total: bigint, shares: PayShare[]): bigint[] {
+  const amounts = shares.map(({ percent }) => total * BigInt(percent) / 100n);
+  amounts[amounts.length - 1] += total - amounts.reduce((sum, amount) => sum + amount, 0n);
+  return amounts;
+}
+
 export const MAX_PAY_TIMES = 12;
 export const DEFAULT_PAY_TIME = "00:00";
 /** A wall clock time of the day, "HH:MM". */

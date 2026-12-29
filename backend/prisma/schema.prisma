@@ -79,6 +79,7 @@ model User {
   noteGrants            NoteGrant[]
   loginEvents           LoginEvent[]
   trustedNetworks       TrustedNetwork[]
+  deathReads            DeathRead[]
 }
 
 model Note {
@@ -182,6 +183,8 @@ model MinecraftAccount {
   homesJson                  String       @default("[]")
   // Player names for the TPA / TPAHERE quick buttons (JSON string list).
   tpaNames                   String       @default("[]")
+  // Player names for the PAY quick button (JSON string list).
+  payNames                   String       @default("[]")
   // Spawner handling. `spawnerType` selects which mob spawner this account is
   // parked at ("" = unconfigured), which in turn determines the item types the
   // spawner produces. `spawnerActions` maps each of those item ids to what
@@ -198,8 +201,11 @@ model MinecraftAccount {
   spawnerMode                String       @default("ONCE")
   spawnerIntervalMinutes     Int          @default(15)
   // Every day at each of `autoPayTimes` ("HH:MM", German time, comma-separated)
-  // the whole balance is paid to this player.
+  // the whole balance is split between `autoPayReceivers`
+  // ([{"name": "Desmo", "percent": 100}], together 100 %).
   autoPayEnabled             Boolean      @default(false)
+  autoPayReceivers           String       @default("[]")
+  // Legacy single receiver, moved into `autoPayReceivers`.
   autoPayName                String       @default("")
   autoPayTimes               String       @default("00:00")
   // Legacy columns retained for existing SQLite databases; scheduling is disabled.
@@ -225,6 +231,8 @@ model MinecraftAccount {
   consoleLogs  ConsoleLog[]
   sellEarnings SellEarning[]
   image        AccountImage?
+  deaths       AccountDeath[]
+  deathReads   DeathRead[]
   @@index([dashboardOrder, name])
 }
 
@@ -249,6 +257,30 @@ model SellEarning {
 
   @@index([minecraftAccountId, createdAt, amount])
   @@index([createdAt])
+}
+
+// One row per death, shown as a notification until the user opened it.
+model AccountDeath {
+  id                 String           @id @default(cuid())
+  minecraftAccountId String
+  account            MinecraftAccount @relation(fields: [minecraftAccountId], references: [id], onDelete: Cascade)
+  message            String
+  createdAt          DateTime         @default(now())
+
+  @@index([minecraftAccountId, createdAt])
+  @@index([createdAt])
+}
+
+// Deaths of this account up to `readAt` were opened by this user.
+model DeathRead {
+  userId             String
+  user               User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  minecraftAccountId String
+  account            MinecraftAccount @relation(fields: [minecraftAccountId], references: [id], onDelete: Cascade)
+  readAt             DateTime
+
+  @@id([userId, minecraftAccountId])
+  @@index([minecraftAccountId])
 }
 
 model UserMinecraftAccount {

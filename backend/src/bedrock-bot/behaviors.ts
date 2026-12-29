@@ -8,6 +8,7 @@
 //! no two Minecraft actions race each other.
 
 import { emit, type BehaviorConfig, type Config, type OutEvent } from "./protocol.js";
+import type { PayShare } from "../minecraft/autoPay.js";
 import { BotSender } from "./send.js";
 import { BedrockInventory } from "./inventory.js";
 import { BedrockAutoButton } from "./autoButton.js";
@@ -182,7 +183,7 @@ export class BehaviorState {
   enqueueQuietCommand(text: string): void {
     if (!this.quietCommands.includes(text) && this.quietCommands.length < 8) this.quietCommands.push(text);
   }
-  startPayment(name: string, delayMs: number): void { this.cleaner.startPayment(name, delayMs); }
+  startPayment(shares: PayShare[], delayMs: number, label?: string): void { this.cleaner.startPayment(shares, delayMs, label); }
   enqueueSellMultipliers(): void {
     if (this.manualQueue.some(task => task.kind === "sell_multipliers")) return;
     this.manualQueue.push({ kind: "sell_multipliers" });

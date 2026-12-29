@@ -32,6 +32,29 @@ export class ApiError extends Error {
   }
 }
 
+/** Reads are repeated: after a phone woke up or changed from Wi-Fi to mobile data the first request often gets stuck. */
+const READ_TIMEOUTS = [6_000, 10_000, 20_000];
+/** The server is restarting, or the tunnel lost it for a moment. */
+const TEMPORARY = new Set([502, 503, 504, 520, 521, 522, 523, 524, 530]);
+const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+/** One request that must start to answer within `timeoutMs` and then finish. (AbortSignal.any is missing in iOS before 17.4.) */
+async function request(path: string, options: RequestInit, timeoutMs: number): Promise<{ response: Response; body: any }> {
+  const controller = new AbortController(), outer = options.signal;
+  const abort = () => controller.abort(outer?.reason);
+  if (outer?.aborted) abort();
+  outer?.addEventListener("abort", abort, { once: true });
+  const expire = () => controller.abort(new DOMException("The server did not answer in time", "TimeoutError"));
+  let timer = setTimeout(expire, timeoutMs);
+  try {
+    const response = await fetch(`${API_BASE}${path}`, { ...options, signal: controller.signal });
+    clearTimeout(timer);
+    timer = setTimeout(expire, 30_000);
+    const isJson = response.headers.get("content-type")?.includes("application/json");
+    return { response, body: isJson && response.status !== 204 ? await response.json() : undefined };
+  } finally { clearTimeout(timer); outer?.removeEventListener("abort", abort); }
+}
+
 /**
  * Thin fetch wrapper: always sends cookies, always echoes the CSRF cookie
  * back as a header for mutating requests (see backend/src/auth/plugin.ts),
@@ -53,21 +76,26 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
   }
 
   // Bound mutations too: an unavailable logout/login must not leave the UI
-  // waiting for the browser's much longer network timeout. Keep caller aborts.
-  const deadline = AbortSignal.timeout(path === "/auth/logout" ? 3_000 : 20_000);
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-    credentials: "include",
-    signal: options.signal ? AbortSignal.any([options.signal, deadline]) : deadline,
-  });
+  // waiting for the browser's much longer network timeout. They are never
+  // repeated, because the first one may have arrived.
+  const timeouts = mutating ? [path === "/auth/logout" ? 3_000 : 20_000] : READ_TIMEOUTS;
+  let result: Awaited<ReturnType<typeof request>> | undefined;
+  for (const [attempt, timeout] of timeouts.entries()) {
+    const last = attempt === timeouts.length - 1;
+    try {
+      result = await request(path, { ...options, headers, credentials: "include" }, timeout);
+      if (last || !TEMPORARY.has(result.response.status)) break;
+    } catch (error) {
+      if (last || options.signal?.aborted) throw error;
+    }
+    await pause(400 * (attempt + 1));
+  }
+  if (!result) throw new Error("No response");
+  const { response, body } = result;
 
   if (mutating || response.status === 401) clearApiReadCache();
 
   if (response.status === 204) return undefined as T;
-
-  const isJson = response.headers.get("content-type")?.includes("application/json");
-  const body = isJson ? await response.json().catch(() => undefined) : undefined;
 
   if (!response.ok) {
     // A stale request from a previous login must not sign out the new user.

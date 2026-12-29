@@ -49,7 +49,7 @@ export function CreateAccountDialog({ onClose, onCreated }: { onClose: () => voi
     setSubmitting(true);
     try {
       const account = await api.post<MinecraftAccount>("/minecraft/accounts", {
-        name,
+        name: name.trim(),
         edition,
         // The Microsoft account email. No password — sign-in happens through the
         // interactive device-code link shown in the next step.
@@ -112,8 +112,9 @@ export function CreateAccountDialog({ onClose, onCreated }: { onClose: () => voi
                   onChange={(e) => setName(e.target.value)}
                   className="input"
                   placeholder="Desmodus"
-                  pattern="[a-zA-Z0-9_\-]+"
-                  minLength={2}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   maxLength={32}
                 />
               </Field>

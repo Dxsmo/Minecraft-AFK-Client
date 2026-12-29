@@ -312,7 +312,7 @@ describe("MinecraftClient (isolated engine) state machine", () => {
   });
 
 
-  it("asks /homes once per connection 5 seconds after joining and keeps the answered homes", async () => {
+  it("asks /homes 5 seconds after joining, again without an answer, and keeps the answered homes", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     try {
       const client = makeClient();
@@ -323,12 +323,16 @@ describe("MinecraftClient (isolated engine) state machine", () => {
       const queries = () => lastChild().stdin.write.mock.calls.map(([line]) => JSON.parse(String(line))).filter((cmd) => cmd.type === "query_homes");
       vi.advanceTimersByTime(4999); expect(queries()).toHaveLength(0);
       vi.advanceTimersByTime(1); expect(queries()).toHaveLength(1);
-      vi.advanceTimersByTime(10_000); expect(queries()).toHaveLength(1);
+      vi.advanceTimersByTime(14_999); expect(queries()).toHaveLength(1);
+      vi.advanceTimersByTime(1); expect(queries()).toHaveLength(2);
       for (const message of ["[HugoSMP] Deine Homes:", "– s", "– melon", "– bamb"]) lastChild().send({ type: "chat", sender: null, message });
       for (let i = 0; i < 5; i++) await tick();
       vi.advanceTimersByTime(1600);
       expect(homes).toHaveBeenCalledExactlyOnceWith({ minecraftAccountId: "acc-1", homes: ["s", "melon", "bamb"] });
       expect(client.getStatus().homes).toEqual(["s", "melon", "bamb"]);
+      // Answered: neither time nor another world asks again.
+      lastChild().send({ type: "spawn" }); await tick();
+      vi.advanceTimersByTime(31_000); expect(queries()).toHaveLength(2);
       // A player cannot fake the list.
       for (const message of ["Deine Homes:", "– fake"]) lastChild().send({ type: "chat", sender: "Griefer", message });
       for (let i = 0; i < 5; i++) await tick();
@@ -772,7 +776,7 @@ describe("MinecraftClient (isolated engine) state machine", () => {
   });
 
   it("starts Auto Pay only at the chosen times and names a time it missed", async () => {
-    const client = makeClient({ autoPayEnabled: true, autoPayName: "Alex", autoPayTimes: ["00:00", "12:30"] });
+    const client = makeClient({ autoPayEnabled: true, autoPayReceivers: [{ name: "Alex", percent: 100 }], autoPayTimes: ["00:00", "12:30"] });
     const events: any[] = [];
     client.on("console", event => events.push(event));
     client.autoPay("12:30", 3000);
@@ -784,7 +788,10 @@ describe("MinecraftClient (isolated engine) state machine", () => {
     client.autoPay("12:00", 3000);
     expect(child.stdin.write).not.toHaveBeenCalled();
     client.autoPay("12:30", 3000);
-    expect(JSON.parse(String(child.stdin.write.mock.calls[0][0]))).toEqual({ type: "auto_pay", name: "Alex", delay_ms: 3000 });
+    expect(JSON.parse(String(child.stdin.write.mock.calls[0][0]))).toEqual({ type: "auto_pay", shares: [{ name: "Alex", percent: 100 }], delay_ms: 3000, label: "Auto Pay" });
+    child.stdin.write.mockClear();
+    expect(client.payTo(".BuOG7527")).toBe("OK");
+    expect(JSON.parse(String(child.stdin.write.mock.calls[0][0]))).toEqual({ type: "auto_pay", shares: [{ name: ".BuOG7527", percent: 100 }], delay_ms: 0, label: "Pay" });
   });
 
   it("intercepts only exact /desmo, /sm and /SM and prints all nine results without sending them to Minecraft", async () => {
