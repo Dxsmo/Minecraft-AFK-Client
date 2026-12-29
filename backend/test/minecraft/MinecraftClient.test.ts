@@ -783,7 +783,12 @@ describe("MinecraftClient (isolated engine) state machine", () => {
     expect(events).toHaveLength(0); // never started: stays silent
     client.connect(); client.autoPay("12:30", 3000);
     expect(events.at(-1).message).toContain("not online at 12:30");
+    // Made up for once the account is there, but only once.
+    const payments = () => lastChild().stdin.write.mock.calls.map(([line]) => JSON.parse(String(line))).filter(cmd => cmd.type === "auto_pay");
     lastChild().send({ type: "spawn" }); await tick();
+    expect(payments()).toEqual([{ type: "auto_pay", shares: [{ name: "Alex", percent: 100 }], delay_ms: 10_000, label: "Auto Pay" }]);
+    lastChild().send({ type: "spawn" }); await tick();
+    expect(payments()).toHaveLength(1);
     const child = lastChild(); child.stdin.write.mockClear();
     client.autoPay("12:00", 3000);
     expect(child.stdin.write).not.toHaveBeenCalled();
@@ -792,6 +797,26 @@ describe("MinecraftClient (isolated engine) state machine", () => {
     child.stdin.write.mockClear();
     expect(client.payTo(".BuOG7527")).toBe("OK");
     expect(JSON.parse(String(child.stdin.write.mock.calls[0][0]))).toEqual({ type: "auto_pay", shares: [{ name: ".BuOG7527", percent: 100 }], delay_ms: 0, label: "Pay" });
+  });
+
+  it("does not make up for a payment after 15 minutes or a manual stop, and says when no player is saved", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const receivers = [{ name: "Alex", percent: 100 }];
+      const payments = () => lastChild().stdin.write.mock.calls.map(([line]) => JSON.parse(String(line))).filter(cmd => cmd.type === "auto_pay");
+      const late = makeClient({ autoPayEnabled: true, autoPayReceivers: receivers, autoPayTimes: ["00:00"] });
+      late.connect(); late.autoPay("00:00", 3000); vi.setSystemTime(Date.now() + 15 * 60_000);
+      lastChild().send({ type: "spawn" }); await tick(); expect(payments()).toEqual([]);
+
+      const stopped = makeClient({ autoPayEnabled: true, autoPayReceivers: receivers, autoPayTimes: ["00:00"] });
+      stopped.connect(); stopped.autoPay("00:00", 3000); stopped.disconnect(); stopped.connect();
+      lastChild().send({ type: "spawn" }); await tick(); expect(payments()).toEqual([]);
+
+      const empty = makeClient({ autoPayEnabled: true, autoPayReceivers: [], autoPayTimes: ["00:00"] }), events: any[] = [];
+      empty.on("console", event => events.push(event.message)); empty.connect();
+      lastChild().send({ type: "spawn" }); await tick(); empty.autoPay("00:00", 3000);
+      expect(events.at(-1)).toContain("no player is saved");
+    } finally { vi.useRealTimers(); }
   });
 
   it("intercepts only exact /desmo, /sm and /SM and prints all nine results without sending them to Minecraft", async () => {

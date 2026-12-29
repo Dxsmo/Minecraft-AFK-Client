@@ -2,8 +2,8 @@ import { TPA_NAME } from "./quickActions.js";
 
 /** The bots prepare (finish a sale, close menus) this long before the payment time. */
 export const AUTO_PAY_LEAD_MS = 3000;
-/** A wake-up later than this (host asleep, clock corrected) skips that time. */
-const MAX_LATE_MS = 5000;
+/** A busy host may wake up late; only after this long (asleep, clock corrected) the time is skipped. */
+const MAX_LATE_MS = 50_000;
 const MINUTE_MS = 60_000, HOUR_MS = 3_600_000;
 const ZONE = "Europe/Berlin";
 

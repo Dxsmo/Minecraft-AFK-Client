@@ -25,7 +25,7 @@ describe("Auto Pay time and amount", () => {
     scheduler.start();
     vi.advanceTimersByTime(86_400_000);
     expect(runs).toEqual([["00:00", "2026-12-25T22:59:57.000Z", AUTO_PAY_LEAD_MS], ["12:30", "2026-12-26T11:29:57.000Z", AUTO_PAY_LEAD_MS]]);
-    vi.setSystemTime(Date.parse("2026-12-26T23:00:30Z")); // jumped over midnight
+    vi.setSystemTime(Date.parse("2026-12-26T23:01:30Z")); // jumped over midnight
     vi.advanceTimersByTime(3_600_000);
     expect(runs).toHaveLength(2);
     scheduler.stop();
@@ -106,9 +106,9 @@ describe("Auto Pay run", () => {
   ])("pays nothing for the answer %s and resumes", async (answer, message) => {
     const s = setup(answer);
     await s.engine.spawned(); await s.run(3000);
-    s.engine.startPayment([{ name: "Desmo", percent: 100 }], 0); await s.run(20_000);
+    s.engine.startPayment([{ name: "Desmo", percent: 100 }], 0); await s.run(35_000);
     expect(s.names().filter(text => text.startsWith("/pay"))).toEqual([]);
-    expect(s.names().filter(text => text === "/bal")).toHaveLength(1);
+    expect(s.names().filter(text => text === "/bal")).toHaveLength(answer ? 1 : 6);
     expect(s.messages.some(text => text.includes(message))).toBe(true);
     expect(s.names().at(-1)).toBe("/sell");
   });
@@ -136,7 +136,7 @@ describe("Auto Pay run", () => {
   it("says so when the result cannot be checked", async () => {
     const s = setup(balanceLine("20.000"), null);
     await s.engine.spawned(); await s.run(3000);
-    s.engine.startPayment([{ name: "Desmo", percent: 100 }], 0); await s.run(25_000);
+    s.engine.startPayment([{ name: "Desmo", percent: 100 }], 0); await s.run(45_000);
     expect(s.names().filter(text => text.startsWith("/pay"))).toHaveLength(2);
     expect(s.messages).toContain("Auto Pay: no answer to /bal, so the result could not be checked");
   });
@@ -222,6 +222,39 @@ describe("Auto Pay with several receivers", () => {
     expect(b.messages).toContain("Auto Pay: $500000 could not be paid to Desmo after 3 attempts");
     expect(b.messages).toContain("Auto Pay: not everything could be paid; $500000 left on this account");
     expect(b.engine.paying).toBe(false);
+  });
+
+  it("repeats what the server refuses while it saves the inventory, without paying twice", async () => {
+    for (const [receivers, start] of [shares, [{ name: "Desmo", percent: 100 }]].flatMap(list => [1, 2, 3, 4, 5].map(seed => [list, seed] as const))) {
+      const b = bank(1_000_000);
+      const game = (b.engine as unknown as { game: GameGateway }).game, chat = game.chat;
+      let random = start;
+      game.chat = async text => {
+        // Half of all commands are refused.
+        random = random * 48_271 % 2_147_483_647;
+        if (text !== "/sell" && random % 2) { b.order.push([`refused ${text}`, b.now()]); b.engine.onChat(null, "[HugoSMP] Du kannst dies nicht tun, weil dein Inventar gerade gespeichert oder geladen wird."); return; }
+        await chat(text);
+      };
+      await b.engine.spawned(); await b.run(3000);
+      b.engine.startPayment(receivers, 0); await b.run(300_000);
+      expect(Object.values(b.paid).reduce((sum, amount) => sum + amount, 0)).toBe(1_000_000);
+      expect(b.paid.Desmo).toBe(receivers.length > 1 ? 500_000 : 1_000_000);
+      expect(b.engine.paying).toBe(false);
+      expect(b.names().at(-1)).toBe("/sell");
+    }
+  });
+
+  it("closes a sell menu that opens late, in the middle of the payment", async () => {
+    const b = bank(1_000_000), game = (b.engine as unknown as { game: GameGateway }).game, chat = game.chat, inventory = game.inventory;
+    let late = false, open = false;
+    game.inventory = async () => open ? { menuId: "late", title: "", containerSlots: Array.from({ length: 36 }, (_, i) => i), playerSlots: [], slots: [] } : inventory();
+    const close = game.close;
+    game.close = async menu => { if (menu === "late") { open = false; b.order.push(["close late", b.now()]); } else await close(menu); };
+    game.chat = async text => { expect(open, text).toBe(false); await chat(text); if (text === "/bal" && !late) { late = true; open = true; } };
+    await b.engine.spawned(); await b.run(3000);
+    b.engine.startPayment(shares, 0); await b.run(60_000);
+    expect(b.names().filter(text => text === "close late")).toHaveLength(1);
+    expect(b.paid).toEqual({ Desmo: 500_000, Weit: 300_000, ".BuOG7527": 200_000 });
   });
 
   it("refuses a second payment while one is running", async () => {

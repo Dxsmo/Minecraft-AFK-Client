@@ -60,6 +60,7 @@ export function PaySplit({ receivers, onChange }: { receivers: PayReceiver[]; on
     onChange(receivers.map((entry, at) => at === index ? { ...entry, percent: share } : at === index + 1 ? { ...entry, percent: pair - share } : entry));
   }
   function drag(index: number, event: React.PointerEvent) {
+    if (event.currentTarget.closest("fieldset:disabled")) return;
     if (!event.currentTarget.hasPointerCapture(event.pointerId) || !bar.current) return;
     const box = bar.current.getBoundingClientRect();
     moveBorder(index, (event.clientX - box.left) / box.width * 100);
@@ -86,7 +87,7 @@ export function PaySplit({ receivers, onChange }: { receivers: PayReceiver[]; on
                   onPointerMove={event => drag(index, event)}
                   onKeyDown={event => {
                     const step = event.key === "ArrowRight" || event.key === "ArrowUp" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowDown" ? -1 : 0;
-                    if (step) { event.preventDefault(); moveBorder(index, border + step); }
+                    if (step && !event.currentTarget.closest("fieldset:disabled")) { event.preventDefault(); moveBorder(index, border + step); }
                   }} />
               )}
             </div>

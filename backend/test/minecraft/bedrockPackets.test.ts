@@ -120,6 +120,40 @@ describe("Bedrock automation with the installed wire codec", () => {
     expect(commands()).toEqual(["/bal", "/pay .BuOG7527 5151585 confirm", "/pay .BuOG7527 5151585 confirm", "/bal", "/home farm"]);
   });
 
+  it("pays on Bedrock while AutoSell is on, although the server refuses the first commands", async () => {
+    const { sender, packets } = setup("1.26.51");
+    const behavior = new BehaviorState({ host: "localhost", port: 19132, username: "Bot", auth_type: "offline", cache_dir: "", autosell_enabled: true, autosell_interval_seconds: 1 }, sender);
+    behavior.inventory.onContent({ window_id: "inventory", input: Array.from({ length: 36 }, empty) });
+    let balance = 1_000_000, refuse = 0, answered = 0, window = 0;
+    const paid: Record<string, number> = {}, order: string[] = [];
+    const server = () => {
+      for (; answered < packets.length; answered++) {
+        const packet = packets[answered];
+        if (packet.name === "container_close") { order.push("close"); refuse = 2; continue; }
+        if (packet.name !== "command_request") continue;
+        const command = packet.params.command as string;
+        order.push(command);
+        if (command === "/sell") {
+          behavior.inventory.onOpen({ window_id: ++window, window_type: "container" });
+          behavior.inventory.onContent({ window_id: window, input: Array.from({ length: 36 }, (_, slot) => slot === 35 ? stack(500) : empty()) });
+          continue;
+        }
+        if (refuse-- > 0) { behavior.onChat(null, "[HugoSMP] Du kannst dies nicht tun, weil dein Inventar gerade gespeichert oder geladen wird."); continue; }
+        if (command === "/bal") behavior.onChat(null, `[HugoSMP] Dein Kontostand: $${balance.toLocaleString("de-DE")}`);
+        const match = /^\/pay (\S+) (\d+) confirm$/.exec(command);
+        if (match && Number(match[2]) <= balance) { balance -= Number(match[2]); paid[match[1]] = (paid[match[1]] ?? 0) + Number(match[2]); }
+      }
+    };
+    const run = async (ms: number) => { for (let t = 0; t < ms; t += 50) { await vi.advanceTimersByTimeAsync(50); behavior.onTick(); await vi.advanceTimersByTimeAsync(0); server(); } };
+    behavior.markSpawned(); await run(6000);
+    expect(order).toEqual(["/sell"]);
+    behavior.startPayment([{ name: "Desmo", percent: 75 }, { name: ".Weit", percent: 25 }], 0); await run(60_000);
+    expect(paid).toEqual({ Desmo: 750_000, ".Weit": 250_000 });
+    // Closed first, no /sell in between, and AutoSell opens its menu again afterwards.
+    expect(order.slice(0, 5)).toEqual(["/sell", "close", "/bal", "/bal", "/bal"]);
+    expect(order.lastIndexOf("/sell")).toBe(order.length - 1); expect(order.filter(entry => entry === "/sell")).toHaveLength(2);
+  });
+
   it("tells the server's position corrections from a real teleport", () => {
     const at = (x: number, y = 70, z = 0) => ({ x, y, z });
     expect(isPositionCorrection(at(0), at(0.4))).toBe(true);

@@ -57,11 +57,17 @@ const KEEP_SETTLE_MS = 1000;
 export const COMMAND_RESUME_MS = 500;
 /** Without AutoSell a menu opened by a command is left alone this long. */
 export const COMMAND_PAUSE_MS = 5000;
-/** Auto Pay: a payout of the last sale gets this long to arrive before /bal. */
-const PAY_SETTLE_MS = 750;
+/** Auto Pay: after a menu was closed the server saves the inventory and pays out the last sale; commands wait this long. */
+const PAY_SETTLE_MS = 1500;
+/** A menu that opens in between (a late answer to /sell) is closed at most this often. */
+const PAY_MAX_MENUS = 10;
+/** /bal costs nothing: it is asked again when the server refuses or swallows it. */
+const PAY_BALANCE_TRIES = 6, PAY_REFUSED_TRIES = 20;
+/** Payments the server refused while it saved the inventory are no failed attempts, up to this many. */
+const PAY_MAX_REFUSALS = 10;
 /** Preparing (teleport, open menus) may take this long before the day is skipped. */
-const PAY_START_LIMIT_MS = 60_000;
-const PAY_BALANCE_TIMEOUT_MS = 15_000;
+const PAY_START_LIMIT_MS = 180_000;
+const PAY_BALANCE_TIMEOUT_MS = 5000;
 /** Between the two /pay commands; the second one confirms the first. */
 const PAY_GAP_MS = 1000;
 /** Before /bal checks the result. */
@@ -80,7 +86,8 @@ const PAY_MAX_ROUNDS = 3;
 type Payment = { label: string; shares: PayShare[]; amounts: bigint[] | null; index: number; startAt: number; deadline: number;
   step: "prepare" | "ask" | "balance" | "pay"; next: number; amount: string | null;
   /** Balance before the current receiver was paid. */ known: bigint; want: bigint; everything: boolean;
-  sent: number; rounds: number; rechecked: boolean; confirmed: boolean; failed: boolean; resumeSpawner: "manual" | "interval" | null };
+  sent: number; rounds: number; tries: number; menus: number; refusals: number;
+  /** The server refused the last /bal, or the last /pay. */ balanceRefused: boolean; payRefused: boolean; rechecked: boolean; confirmed: boolean; failed: boolean; resumeSpawner: "manual" | "interval" | null };
 type KeepShift = { itemId: string; count: number; at: number };
 type Keep = { requested: number; menu: string | null; opened: number; layout: Set<number> | null; button: string | null;
   nextClick: number; lastClick: number; shifts: Map<number, KeepShift>; settling: number | null };
@@ -218,6 +225,12 @@ export class AutomationBehaviors {
     if (/^(?:\[HugoSMP\]\s*)?Du kannst dies nicht tun, weil dein Inventar gerade gespeichert oder geladen wird[.!]?$/i.test(plain(message))) {
       this.resetTasks(); this.inventoryBlockedUntil = this.clock() + 2000;
       this.readyAt = this.inventoryBlockedUntil; this.nextKeepOpen = this.readyAt;
+      if (payment) {
+        // Paying everything can be repeated at once: a second command finds no money left. A share is checked first.
+        if (payment.step === "pay" && payment.sent && payment.everything && payment.refusals < PAY_MAX_REFUSALS) { payment.sent--; payment.refusals++; }
+        else if (payment.step === "balance") payment.balanceRefused = true;
+        else if (payment.sent) payment.payRefused = true;
+      }
     }
   }
 
@@ -376,7 +389,8 @@ export class AutomationBehaviors {
     if (!shares.length) return;
     const startAt = this.clock() + Math.max(0, delayMs);
     this.payment = { label, shares, amounts: null, index: 0, startAt, deadline: startAt + PAY_START_LIMIT_MS, step: "prepare", next: 0, amount: null,
-      known: 0n, want: 0n, everything: false, sent: 0, rounds: 0, rechecked: false, confirmed: false, failed: false, resumeSpawner: null };
+      known: 0n, want: 0n, everything: false, sent: 0, rounds: 0, tries: 0, menus: 0, refusals: 0, balanceRefused: false, payRefused: false, rechecked: false, confirmed: false, failed: false, resumeSpawner: null };
+    if (this.cfg.autosell_enabled) this.emit({ type: "behavior_log", message: `${label}: AutoSell is paused until the payment is through` });
   }
 
   /** Everything paused for the payment continues where it left off. */
@@ -423,6 +437,8 @@ export class AutomationBehaviors {
       Object.assign(payment, { step: "ask", amount: null, next: now + PAY_RECHECK_MS, deadline: now + PAY_RECHECK_MS + PAY_START_LIMIT_MS });
       return;
     }
+    // The server was only busy saving the inventory: the same command again, without counting it.
+    if (payment.payRefused && payment.refusals++ < PAY_MAX_REFUSALS) payment.rounds--;
     if (payment.rounds >= PAY_MAX_ROUNDS) {
       const alone = payment.shares.length === 1;
       if (alone) { this.endPayment(payment, `gave up after ${payment.rounds} attempts; $${balance} is still on this account`); return; }
@@ -439,16 +455,21 @@ export class AutomationBehaviors {
   }
 
   private async tickPayment(payment: Payment, now: number): Promise<void> {
-    if (now < payment.next) return;
+    if (now < payment.next || now < this.inventoryBlockedUntil) return;
     if (payment.step === "balance") {
       const { amount, amounts } = payment;
       if (amount === null) {
-        if (now < payment.deadline) return;
+        if (now < payment.deadline && !payment.balanceRefused) return;
+        if (++payment.tries < (payment.balanceRefused ? PAY_REFUSED_TRIES : PAY_BALANCE_TRIES)) {
+          Object.assign(payment, { step: "ask", balanceRefused: false, deadline: now + PAY_START_LIMIT_MS });
+          return;
+        }
         this.endPayment(payment, amounts ? "no answer to /bal, so the result could not be checked" : "no answer to /bal; nothing is paid");
         return;
       }
       if (amount === "unreadable") { this.endPayment(payment, `the balance has an unknown format; ${amounts ? "the result could not be checked" : "nothing is paid"}`); return; }
       const balance = BigInt(amount);
+      payment.tries = 0;
       if (!amounts) {
         if (!balance) { this.endPayment(payment, "the balance is 0; nothing to pay", "behavior_log"); return; }
         payment.amounts = splitAmount(balance, payment.shares);
@@ -476,12 +497,23 @@ export class AutomationBehaviors {
       payment.next = Math.max(payment.startAt, this.clock() + PAY_SETTLE_MS);
       return;
     }
+    // Nothing may be open while money is moved: a late answer to /sell would make the server refuse the command.
+    if (payment.menus < PAY_MAX_MENUS) {
+      const inventory = await this.game.inventory().catch(() => null);
+      if (this.payment !== payment) return;
+      if (inventory?.containerSlots.length) {
+        payment.menus++;
+        await this.game.close(inventory.menuId).catch(() => {});
+        payment.next = this.clock() + PAY_SETTLE_MS;
+        return;
+      }
+    }
     // Paused selling leaves plenty of room; this only guards against a spam kick.
     if (!this.chatBudget.allows(MANUAL_CHAT_LIMIT)) return;
     const text = payment.step === "ask" ? "/bal" : `/pay ${payment.shares[payment.index].name} ${payment.want} confirm`;
     // Set first: the answer can arrive before the send call returns.
     if (payment.step === "ask") { payment.step = "balance"; payment.deadline = now + PAY_BALANCE_TIMEOUT_MS; }
-    else { payment.sent++; payment.next = now + (payment.everything && payment.sent === 1 ? PAY_GAP_MS : PAY_CHECK_MS); }
+    else { payment.sent++; payment.payRefused = false; payment.next = now + (payment.everything && payment.sent === 1 ? PAY_GAP_MS : PAY_CHECK_MS); }
     // Typed commands keep their own allowance and go out right after the payment.
     this.commandCredits++;
     try { await this.dispatch(text); }

@@ -70,6 +70,10 @@ function spawnerBotConfig(config: ClientRuntimeConfig) {
   };
 }
 
+/** A missed Auto Pay is made up for within this time, shortly after joining. */
+const LATE_PAY_MS = 15 * 60_000;
+const LATE_PAY_SETTLE_MS = 10_000;
+
 export class MinecraftClient extends EventEmitter {
   private readonly reconnectPolicy = new ReconnectPolicy();
   private subprocess: BotProcess | null = null;
@@ -106,6 +110,8 @@ export class MinecraftClient extends EventEmitter {
   private homesFlushTimer: NodeJS.Timeout | null = null;
   private homesQueryTimer: NodeJS.Timeout | null = null;
   private homesQueriedGeneration = -1;
+  /** A daily payment that was due while the account was reconnecting is made up for until then. */
+  private latePayUntil = 0;
   /** The current connection got a list with homes; until then every world change asks once more. */
   private homesAnswered = false;
   private readonly deaths = new DeathWatcher(message => this.emit("death", { minecraftAccountId: this.config.id, message }));
@@ -220,6 +226,7 @@ export class MinecraftClient extends EventEmitter {
 
   disconnect(): void {
     this.manuallyStopped = true;
+    this.latePayUntil = 0;
     this.syncPeriodicCrouchChecks();
     this.clearRestartTimer();
     this.clearReconnectTimer();
@@ -297,11 +304,26 @@ export class MinecraftClient extends EventEmitter {
     return true;
   }
 
-  /** Payment at one of the chosen times, `delayMs` from now. An account that is offline skips it. */
+  /** Payment at one of the chosen times, `delayMs` from now. An account that is just reconnecting pays once it is back. */
   autoPay(time: string, delayMs: number): void {
     if (!this.config.autoPayEnabled || !this.config.autoPayTimes?.includes(time)) return;
     // Accounts nobody started stay silent.
-    if (this.pay(delayMs) === "OFFLINE" && this.status !== "OFFLINE") this.emitConsole("WARNING", `Auto Pay: account was not online at ${time}; nothing is paid this time`);
+    if (this.status === "OFFLINE") return;
+    this.latePayUntil = 0;
+    const result = this.pay(delayMs);
+    if (result === "OK") this.emitConsole("SYSTEM", `Auto Pay: starts now (${time})`);
+    else if (result === "NO_NAME") this.emitConsole("WARNING", `Auto Pay: no player is saved in the settings; nothing is paid at ${time}`);
+    else {
+      this.latePayUntil = Date.now() + LATE_PAY_MS;
+      this.emitConsole("WARNING", `Auto Pay: account is not online at ${time}; it pays as soon as it is back, within ${LATE_PAY_MS / 60_000} minutes`);
+    }
+  }
+
+  /** Makes up for a payment that fell into a reconnect or a server restart. */
+  private payLate(): void {
+    if (Date.now() >= this.latePayUntil || !this.config.autoPayEnabled) return;
+    this.latePayUntil = 0;
+    if (this.pay(LATE_PAY_SETTLE_MS) === "OK") this.emitConsole("SYSTEM", "Auto Pay: the account is back; the missed payment starts now");
   }
 
   /** The same run right now, whether or not the daily payment is switched on. */
@@ -524,6 +546,7 @@ export class MinecraftClient extends EventEmitter {
         this.setStatus("ONLINE");
         this.emitConsole("SYSTEM", "Spawned into the world");
         this.scheduleHomesQuery();
+        this.payLate();
         if (this.pendingRestartCrouchCheck && Date.now() <= this.restartCrouchWindowEnd && this.sendRestartCrouchCheck()) {
           this.pendingRestartCrouchCheck = false;
         }

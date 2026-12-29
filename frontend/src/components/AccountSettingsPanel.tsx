@@ -64,6 +64,7 @@ export function AccountSettingsPanel({
     if (new Set(named.map(entry => entry.name.toLowerCase())).size < named.length && !noReceivers) {
       setActiveCat("autopay"); setMessage(null); setError("Auto Pay: every player may appear only once."); return;
     }
+    if (autoPayEnabled && noReceivers) { setActiveCat("autopay"); setMessage(null); setError("Auto Pay: enter a player, or turn Auto Pay off."); return; }
     // Stored the same way by the server.
     const payTimes = [...new Set(autoPayTimes)].sort();
     setAutoPayTimes(payTimes);
@@ -355,8 +356,11 @@ export function AccountSettingsPanel({
                   checked={autoPayEnabled}
                   onChange={setAutoPayEnabled}
                 />
-                <PaySplit receivers={receivers} onChange={setReceivers} />
-                <PayTimes times={autoPayTimes} onChange={setAutoPayTimes} />
+                {/* Like the spawner: names and times only take effect while Auto Pay is switched on. */}
+                <fieldset disabled={!autoPayEnabled} className="space-y-4" style={{ opacity: autoPayEnabled ? 1 : 0.45, transition: "opacity 0.15s ease" }}>
+                  <PaySplit receivers={receivers} onChange={setReceivers} />
+                  <PayTimes times={autoPayTimes} onChange={setAutoPayTimes} />
+                </fieldset>
                 <div className="flex flex-wrap items-center gap-3">
                   <button type="button" className="btn btn-secondary btn-sm" disabled={!account.autoPayReceivers?.length || paying} onClick={() => void payNow()}>
                     {paying ? "Starting…" : "Pay now"}

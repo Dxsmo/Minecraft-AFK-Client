@@ -256,9 +256,12 @@ See [engine migration](docs/ENGINE-MIGRATION.md) for installation and login cach
   The TPA and PAY lists store player names per account; TPA rows run `/tpa` or
   `/tpahere`, PAY pays the whole balance to that player once, "−" removes a row.
 - Auto Pay splits the whole balance between up to 8 players by percent every day
-  at each chosen time (German time, 00:00 by default, up to 12 per account); an
-  account that is offline at that time skips it. Shares are paid one after the
-  other with a `/bal` check in between and are never sent twice unchecked.
+  at each chosen time (German time, 00:00 by default, up to 12 per account). An
+  account that is reconnecting at that time pays once it is back, within 15
+  minutes; a stopped account skips it. AutoSell closes its menu and waits until
+  the payment is through. Commands the server refuses while it saves the
+  inventory are repeated. Shares are paid one after the other with a `/bal`
+  check in between and are never sent twice unchecked.
 - Deaths: the bot reports its own death (health 0) and the server's line next to
   it becomes the reason. Everyone with access sees a notification at the top
   right on every page until they click it; it opens the account. Kept 30 days.

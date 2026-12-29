@@ -175,6 +175,52 @@ describe("Mineflayer local TCP integration", () => {
     expect(f.events.filter(event => event.type === "warning")).toEqual([]);
   });
 
+  /** The money side of the server: sales pay out, /bal answers, /pay moves money. After a menu closes the inventory is
+   * saved for a moment and every command is refused, as on HugoSMP. */
+  function bank(peer: ServerClient, shop: ReturnType<typeof sellPlugin>, version: string, { savingMs = 0 } = {}) {
+    let balance = 1_000_000, credited = 0, savingUntil = 0;
+    const paid: Record<string, number> = {}, commands: string[] = [];
+    const say = (text: string) => version === "1.16.5" ? peer.write("chat", { message: JSON.stringify({ text }), position: 1, sender: "00000000-0000-0000-0000-000000000000" })
+      : peer.write("system_chat", { content: { type: "string", value: text }, isActionBar: false });
+    const credit = () => { const sold = shop.sold() - credited; if (sold) { credited += sold; balance += sold * 1000; say(`[HugoSMP] +$${(sold * 1000).toLocaleString("de-DE")} (Basis: $1)`); } };
+    peer.on("window_click", () => queueMicrotask(credit));
+    peer.on("close_window", () => { savingUntil = Date.now() + savingMs; });
+    peer.on(version === "1.16.5" ? "chat" : "chat_command", packet => {
+      const command: string = packet.message ?? `/${packet.command}`;
+      if (command === "/sell") return;
+      commands.push(command);
+      if (Date.now() < savingUntil) { say("[HugoSMP] Du kannst dies nicht tun, weil dein Inventar gerade gespeichert oder geladen wird."); return; }
+      if (command === "/bal") { say(`[HugoSMP] Dein Kontostand: $${balance.toLocaleString("de-DE")}`); return; }
+      const match = /^\/pay (\S+) (\d+) confirm$/.exec(command);
+      if (match && Number(match[2]) <= balance && Number(match[2])) { balance -= Number(match[2]); paid[match[1]] = (paid[match[1]] ?? 0) + Number(match[2]); }
+    });
+    return { paid, commands, balance: () => balance };
+  }
+
+  it.each([["1.16.5", 0], ["26.1", 0], ["26.1", 3000]] as const)("pays while AutoSell is running on %s (inventory saved for %i ms)", async (version, savingMs) => {
+    const f = await fixture(version);
+    const title = version === "1.16.5" ? JSON.stringify({ text: "Items verkaufen" }) : { type: "string", value: "Items verkaufen" };
+    const shop = sellPlugin(f.peers[0], version, title, 5), money = bank(f.peers[0], shop, version, { savingMs });
+    const farm = setInterval(() => { const slot = shop.player.indexOf(false); if (slot >= 0) shop.give(slot); }, 200);
+    try {
+      f.session.command({ type: "configure", autosell_enabled: true, autosell_interval_seconds: 0.5 });
+      await vi.waitFor(() => expect(shop.sold()).toBeGreaterThan(5), { timeout: 6000 });
+      f.session.command({ type: "auto_pay", shares: [{ name: "Desmo", percent: 60 }, { name: "Weit", percent: 40 }], delay_ms: 0, label: "Pay" });
+      await vi.waitFor(() => expect(f.events.some(event => /all players|nothing|could not|stopped/.test(String(event.message)))).toBe(true), { timeout: 45_000 });
+      const messages = f.events.map(event => String(event.message));
+      expect(messages).toContain("Pay: AutoSell is paused until the payment is through");
+      expect(messages).toContain("Pay: paid to all players; $0 left on this account");
+      const total = money.paid.Desmo + money.paid.Weit;
+      expect(money.balance()).toBe(0); expect(total).toBe(1_000_000 + shop.sold() * 1000);
+      expect(money.paid.Desmo).toBe(total * 0.6);
+      // No menu while money is moved, and AutoSell goes on by itself afterwards.
+      const run = shop.log.slice(shop.log.indexOf("/bal"), shop.log.lastIndexOf("/bal") + 1);
+      expect(run.filter(entry => !/^\/(?:bal|pay)/.test(entry))).toEqual([]);
+      const sold = shop.sold();
+      await vi.waitFor(() => expect(shop.sold()).toBeGreaterThan(sold), { timeout: 6000 });
+    } finally { clearInterval(farm); }
+  }, 60_000);
+
   it("starts an isolated account process and drains it on stop", async () => {
     const f = await fixture("26.1");
     const cache = await mkdtemp(path.join(os.tmpdir(), "afk-child-test-")); directories.push(cache);
